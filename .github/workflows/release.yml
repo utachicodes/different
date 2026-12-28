@@ -2,7 +2,7 @@ name: Release
 
 # Builds Different desktop and CLI for macOS, Linux and Windows from one exact commit of dev,
 # signs them in the isolated release environment using AWS Secrets Manager over GitHub OIDC
-# (role/github/different-release, anomalyco/secrets), publishes every channel to Anomaly's
+# (role/github/different-release), publishes every channel to DAUST's
 # release service (https://utachicodes.github.io/release/different), and mirrors stable releases to GitHub.
 #
 # - build-* and verify-* run repository code with read-only contents, no environment, no
@@ -502,13 +502,13 @@ jobs:
           bash .github/release/with-secrets.sh \
             RELEASE_SIGNING_KEY=different/release/RELEASE_SIGNING_KEY \
             -- bash .github/release/assemble.sh "$RUNNER_TEMP/in" "$RUNNER_TEMP/dist"
-      - name: Publish to Anomaly Release service and mirror to GitHub Releases
+      - name: Publish to DAUST release service and mirror to GitHub Releases
         if: needs.plan.outputs.channel != 'check'
         env:
           CHANNEL: ${{ needs.plan.outputs.channel }}
           GH_TOKEN: ${{ github.token }}
         run: |
-          # Publish desktop and CLI to Anomaly's release service in parallel while uploading the
+          # Publish desktop and CLI to DAUST's release service in parallel while uploading the
           # GitHub Release draft in parallel; only flip the GitHub draft public once the release
           # service has published cleanly.
           bash .github/release/release-service.sh publish desktop "$RUNNER_TEMP/dist" "$NOTES_URL" &

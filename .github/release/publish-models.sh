@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # publish-models.sh <artifact> <dist-dir>: verifies a prepared model artifact
-# against models/<kind>/manifest.tsv and publishes it to Anomaly's release
+# against models/<kind>/manifest.tsv and publishes it to DAUST's release
 # service (https://utachicodes.github.io/release) with the job's GitHub OIDC token.
 #
 #   publish-models.sh ocr-models "$RUNNER_TEMP/in/models-ocr-models"

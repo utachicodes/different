@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<!-- Copyright 2026 Anomaly Innovations, Inc. -->
+<!-- Copyright 2026 DAUST -->
 <component type="desktop-application">
   <id>Different</id>
   <metadata_license>CC0-1.0</metadata_license>
@@ -7,7 +7,7 @@
   <name>Different</name>
   <summary>Fast native PDF reader and editor</summary>
   <developer id="Different">
-    <name>Anomaly Innovations, Inc.</name>
+    <name>DAUST</name>
   </developer>
   <description>
     <p>Different is a fast, native PDF reader and editor for Linux. It opens large documents quickly and works entirely on your device: files are never uploaded and there are no built-in AI features.</p>
@@ -36,8 +36,8 @@
     </screenshot>
   </screenshots>
   <branding>
-    <color type="primary" scheme_preference="light">#f2ead9</color>
-    <color type="primary" scheme_preference="dark">#191512</color>
+    <color type="primary" scheme_preference="light">#153b6a</color>
+    <color type="primary" scheme_preference="dark">#0f2c50</color>
   </branding>
   <supports>
     <control>keyboard</control>

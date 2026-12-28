@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# Vendored from https://utachicodes.github.io/release/client.sh (anomalyco/release client/release.sh at a677941,
+# Vendored from https://utachicodes.github.io/release/client.sh (client/release.sh at a677941,
 # sha256 1bd87dd8ee6249d7d2ace5c407edd79b9e5d667814eae4b508d5b28c355c630c, 2026-12-03), as Hex
 # vendors it, so the publish job runs only checked-in code. Update it by copying a reviewed version
 # here. Local change: the manifest fallback and the verification downloads also retry connection
 # resets (--retry-all-errors): run 47353263009 lost its cli publish to one (curl 92, an HTTP/2
 # stream not closed cleanly) after desktop had published.
-# The Anomaly release service client, served at https://utachicodes.github.io/release/client.sh.
+# The DAUST release service client, served at https://utachicodes.github.io/release/client.sh.
 # Runs in a GitHub Actions job with `permissions: id-token: write`; needs bash,
 # curl, jq, split and sha256sum (or shasum). See docs/publishing.md.
 #

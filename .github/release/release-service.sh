@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Publishes Different's desktop and cli artifacts to Anomaly's release service
+# Publishes Different's desktop and cli artifacts to DAUST's release service
 # (https://utachicodes.github.io/release) using the job's GitHub OIDC token, through its shared client,
 # vendored as release-client.sh (as Hex's is), so nothing fetched at run time executes here.
 #

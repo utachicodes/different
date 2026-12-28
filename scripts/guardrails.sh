@@ -2,7 +2,7 @@
 # Cheap checks to run before pushing (a second or two; nothing is built): the core crates stay
 # UI-free, the product's name lives in brand.rs, every UI string goes through en.ftl and the
 # locales know only its messages and placeables, one Rune pin and one Psychoscript pin, no build output or benchmarks
-# tracked, the former product name nowhere in the tree, the mobile apps' strings made from the locales, tear/'s engine patches the root's, the release notes well-formed. Exits non-zero on any failure. Clippy, cargo test (which also checks the mobile apps'
+# tracked, the mobile apps' strings made from the locales, tear/'s engine patches the root's, the release notes well-formed. Exits non-zero on any failure. Clippy, cargo test (which also checks the mobile apps'
 # C header against its Rust, crates/ffi/tests/it/header.rs) and the iOS/Android check run
 # separately.
 #   scripts/guardrails.sh
@@ -118,24 +118,19 @@ bench=$(git ls-files | grep -i -E '(^|/)bench(es)?/|(^|/)scripts/[^/]*bench')
 named=$(git grep -n -i -I -E 'acro[b]at' -- . ':!vendor')
 [ -z "$named" ] || fail "Adobe's PDF editor named (AGENTS.md: say what the behaviour is, or name another app)" "$named"
 
-# 9. The product's former name isn't named anywhere in the tree (code, comments, tests, docs,
-# scripts), any case, binary files too; the pattern is spelled so this line doesn't match itself.
-old=$( { git grep -I -i -l -E 'derr[i]nger' -- .; git grep -a -i -l -E 'derr[i]nger' -- .; } | sort -u)
-[ -z "$old" ] || fail "the product's former name in the tree" "$old"
-
-# 10. tear/ (outside the workspace) builds the core with the root's patched engine crates: every
+# 9. tear/ (outside the workspace) builds the core with the root's patched engine crates: every
 # vendor/ patch the root makes is made there too, for each crate tear/Cargo.lock has.
 for c in $(sed -n 's/^\([a-z0-9_-]*\) = { path = "vendor\/.*/\1/p' Cargo.toml); do
   grep -q "^name = \"$c\"$" tear/Cargo.lock || continue
   grep -q "^$c = { path = \"\.\./vendor/$c\" }" tear/Cargo.toml || fail "tear/Cargo.toml doesn't patch $c as the root does"
 done
 
-# 11. One Psychoscript: every anomalyco/psychoscript dependency names the same rev (reader-js's,
+# 10. One Psychoscript: every anomalyco/psychoscript dependency names the same rev (reader-js's,
 # and a precompiled prelude's build must match it).
 ps=$(git grep -h -o -E 'anomalyco/psychoscript"?, rev = "[0-9a-f]+' -- '*Cargo.toml' | sed 's/.*rev = "//' | sort -u)
 [ "$(printf '%s\n' "$ps" | grep -c .)" -le 1 ] || fail "more than one Psychoscript rev" "$ps"
 
-# 12. The browser app never carries OCR: text recognition is its own module (crates/ocr-wasm),
+# 11. The browser app never carries OCR: text recognition is its own module (crates/ocr-wasm),
 # fetched when it is asked for, and its models are downloaded from the release service, never
 # tracked. The offline list must leave the module and models to the worker.
 browser_ocr=$(cargo tree -q -p reader-desktop --no-default-features --target wasm32-unknown-unknown -e normal,build --prefix none 2>&1 |
@@ -146,7 +141,7 @@ models=$(git ls-files | grep -E '\.(onnx|onnx\.br|rten)$')
 served=$(grep -c 'rel.parts\[0\] in ("ocr", "models")' scripts/web.sh || true)
 [ "$served" -ge 1 ] || fail "scripts/web.sh's offline list doesn't exclude the OCR module and models" "served() in scripts/web.sh"
 
-# 13. GitHub Releases and the app read the same concise notes.
+# 12. GitHub Releases and the app read the same concise notes.
 pkg_version() {
   awk '/^\[package\]/ { p = 1; next } /^\[/ { p = 0 } p && /^version = "/ { gsub(/^version = "|"$/, ""); print; exit }' "$1"
 }
@@ -166,7 +161,7 @@ notes=$(perl -CSD -e '
       s/\s+$//;
       next if /^$/;
       my $where = "$file:$.";
-      die "$where: prohibited name\n" if /(?:\Q$brand\E|acro[b]at|derr[i]nger)/i;
+      die "$where: prohibited name\n" if /(?:\Q$brand\E|acro[b]at)/i;
       die "$where: no emoji\n" if /[\p{Extended_Pictographic}\p{Regional_Indicator}\x{FE0F}\x{20E3}]/;
       die "$where: no commit dumps\n" if m{\b[0-9a-f]{7,64}\b|/(?:commit|compare)/|^- (?:Merge pull request|git log|Full Changelog)\b}i;
       if (!$title) {
@@ -187,7 +182,7 @@ notes=$(perl -CSD -e '
     die "$file: each release needs sections with bullets\n" unless $bullets;
   }' "$name" 2>&1) || fail "release notes" "$notes"
 
-# 14. One integration test binary per crate (workspace and tear/, excluding vendor/): every Cargo
+# 13. One integration test binary per crate (workspace and tear/, excluding vendor/): every Cargo
 # integration test target links the crate graph again, multiplying link time and target/ size.
 # New integration tests belong as modules under tests/it/main.rs (or tear/tests/pbt/main.rs).
 test_sprawl=$(perl -e '

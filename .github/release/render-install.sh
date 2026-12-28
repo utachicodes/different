@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # render-install.sh <out>: writes the install script named like <out> (install.sh or install.ps1,
 # beside this) with the product's
-# names, its folder on Anomaly's release service (release-service.sh publishes there), its GitHub
+# names, its folder on DAUST's release service (release-service.sh publishes there), its GitHub
 # repository (GITHUB_REPOSITORY, else the origin remote) and, when
 # .github/release/signing.pub exists, the release key it checks SHA256SUMS.sig (OpenSSL) and
 # SHA256SUMS.sshsig (ssh-keygen) with.

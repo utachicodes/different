@@ -1,7 +1,7 @@
 name: Release models
 
 # Prepares, verifies and publishes a model artifact (the PP-OCR ONNX models;
-# see models/<kind>/manifest.tsv) to Anomaly's release service
+# see models/<kind>/manifest.tsv) to DAUST's release service
 # (https://utachicodes.github.io/release).
 #
 # - prepare runs repository code with read-only contents, no environment, no
