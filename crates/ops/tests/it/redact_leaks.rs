@@ -1,0 +1,1191 @@
+//! Redaction must remove what's under an area from every place a PDF keeps it, not only from the
+//! page's text and images (the security review's H-4). One fixture per channel, with the secret
+//! really in that channel; each is redacted and saved, then the channel is read back.
+
+use reader_core::{CancelToken, Document, RenderRequest};
+use reader_ops::edit::{self, Op, SaveOptions, redact};
+use reader_ops::pdf::{Obj, Source};
+use reader_ops::Bytes;
+use std::sync::Arc;
+
+const SECRET: &[u8] = b"SECRET";
+
+/// An object's body: a dictionary or other value as written.
+fn obj(s: &str) -> Vec<u8> {
+    s.as_bytes().to_vec()
+}
+
+/// A stream object: `dict` (without /Length) and its data, uncompressed.
+fn stream(dict: &str, data: &[u8]) -> Vec<u8> {
+    let mut v = format!("<< {dict} /Length {} >>\nstream\n", data.len()).into_bytes();
+    v.extend_from_slice(data);
+    v.extend_from_slice(b"\nendstream");
+    v
+}
+
+/// A PDF of `objs` (object 1 the catalog), with `trailer` added to the trailer dictionary.
+fn build(objs: &[Vec<u8>], trailer: &str) -> Vec<u8> {
+    let mut out = b"%PDF-1.7\n".to_vec();
+    let mut offs = Vec::new();
+    for (i, o) in objs.iter().enumerate() {
+        offs.push(out.len());
+        out.extend_from_slice(format!("{} 0 obj\n", i + 1).as_bytes());
+        out.extend_from_slice(o);
+        out.extend_from_slice(b"\nendobj\n");
+    }
+    let x = out.len();
+    out.extend_from_slice(format!("xref\n0 {}\n0000000000 65535 f\r\n", objs.len() + 1).as_bytes());
+    for o in offs {
+        out.extend_from_slice(format!("{o:010} 00000 n\r\n").as_bytes());
+    }
+    out.extend_from_slice(format!("trailer\n<< /Size {} /Root 1 0 R {trailer} >>\nstartxref\n{x}\n%%EOF\n", objs.len() + 1).as_bytes());
+    out
+}
+
+/// One 200 x 200 page (object 3) drawing `content` (object 4) with Helvetica as /F1 (object 5)
+/// and `resources` added; `catalog` and `page` add to those dictionaries; `more` are objects 6...
+fn page_doc(catalog: &str, page: &str, resources: &str, content: &[u8], more: Vec<Vec<u8>>, trailer: &str) -> Vec<u8> {
+    let mut objs = vec![
+        obj(&format!("<< /Type /Catalog /Pages 2 0 R {catalog} >>")),
+        obj("<< /Type /Pages /Kids [3 0 R] /Count 1 >>"),
+        obj(&format!("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> {resources} >> {page} >>")),
+        stream("", content),
+        obj("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"),
+    ];
+    objs.extend(more);
+    build(&objs, trailer)
+}
+
+/// "SECRET" at (20, 150) and "public" at (20, 50), 20 pt.
+const TEXT: &str = "BT /F1 20 Tf 20 150 Td (SECRET) Tj 0 -100 Td (public) Tj ET";
+
+/// The areas over every "SECRET" on page 1, as the CLI and the app mark search hits.
+fn secret_areas(bytes: &[u8], password: Option<&str>) -> Vec<(usize, Vec<[f64; 4]>)> {
+    let doc = Document::from_bytes(bytes.to_vec(), password).unwrap();
+    let tp = doc.text_page(0).unwrap();
+    let rects: Vec<[f64; 4]> = tp.find("SECRET", Default::default()).iter().flat_map(|h| tp.range_rects(h.start..h.end)).map(|r| [r.x0 as f64 - 0.5, r.y0 as f64 - 0.5, r.x1 as f64 + 0.5, r.y1 as f64 + 0.5]).collect();
+    assert!(!rects.is_empty(), "the fixture shows SECRET");
+    vec![(0, rects)]
+}
+
+/// What a redaction is told: the areas, the text found under them (for the channels that hold
+/// text elsewhere: form values, outline titles, metadata), whether to remove what holds it.
+struct Ask<'a> {
+    password: Option<&'a str>,
+    areas: Vec<(usize, Vec<[f64; 4]>)>,
+    terms: Vec<String>,
+    remove_hidden: bool,
+    fill: Option<[f64; 3]>,
+}
+
+impl<'a> Ask<'a> {
+    fn new(areas: Vec<(usize, Vec<[f64; 4]>)>) -> Self {
+        Ask { password: None, areas, terms: vec!["SECRET".into()], remove_hidden: true, fill: None }
+    }
+}
+
+/// Redact as the CLI and the app do (images under the areas found, then the operation), and save.
+fn redact_save(bytes: &[u8], a: &Ask) -> reader_core::Result<Vec<u8>> {
+    let mut d = edit::open(Arc::new(Bytes::Owned(bytes.to_vec())), a.password, None)?;
+    let images = redact::images_under(&d, &a.areas)?;
+    d.apply(Op::Redact { areas: a.areas.clone(), images, fill: a.fill, terms: a.terms.clone(), remove_hidden: a.remove_hidden })?;
+    d.to_bytes(&SaveOptions::default())
+}
+
+/// Every string and every decoded stream of `bytes`, one after another: what anyone can read
+/// out of the file with a PDF library.
+fn scan(bytes: &[u8], password: Option<&str>) -> Vec<u8> {
+    fn walk(o: &Obj, out: &mut Vec<u8>) {
+        match o {
+            Obj::Str(s) | Obj::Name(s) => {
+                out.extend_from_slice(s);
+                out.push(b'\n');
+            }
+            Obj::Array(a) => a.iter().for_each(|x| walk(x, out)),
+            Obj::Dict(d) => d.iter().for_each(|(_, v)| walk(v, out)),
+            Obj::Stream(s) => s.dict.iter().for_each(|(_, v)| walk(v, out)),
+            _ => {}
+        }
+    }
+    let src = Source::open(Arc::new(Bytes::Owned(bytes.to_vec())), password, 0).unwrap();
+    let mut out = Vec::new();
+    for num in 1..src.trailer.size.max(1) {
+        let Some(o) = src.get(num, 0) else { continue };
+        walk(&o, &mut out);
+        if matches!(o, Obj::Stream(_)) {
+            out.extend(src.decoded(num, 0).unwrap_or_default());
+            out.push(b'\n');
+        }
+    }
+    out
+}
+
+fn holds(hay: &[u8], needle: &[u8]) -> bool {
+    hay.windows(needle.len()).any(|w| w == needle)
+}
+
+/// Where "SECRET" was found: the leak, shown.
+fn leaks(bytes: &[u8], password: Option<&str>) -> Vec<String> {
+    let all = scan(bytes, password);
+    all.split(|b| *b == b'\n').filter(|l| holds(l, SECRET)).map(|l| String::from_utf8_lossy(&l[..l.len().min(80)]).into_owned()).collect()
+}
+
+/// The saved page's pixel at a page point (1 px per point).
+fn pixel(bytes: &[u8], password: Option<&str>, x: u32, y: u32) -> [u8; 3] {
+    let doc = Document::from_bytes(bytes.to_vec(), password).unwrap();
+    let b = doc.render(&RenderRequest { annotations: false, ..RenderRequest::page(0, 1.0) }, &CancelToken::new()).unwrap();
+    let i = ((y * b.width + x) * 4) as usize;
+    [b.data[i], b.data[i + 1], b.data[i + 2]]
+}
+
+/// The first page's dictionary in a saved file.
+fn page_dict(bytes: &[u8], password: Option<&str>) -> (Source, reader_ops::pdf::Dict) {
+    let src = Source::open(Arc::new(Bytes::Owned(bytes.to_vec())), password, 0).unwrap();
+    let p = src.page_refs()[0];
+    let d = src.get_dict(p.num, p.gn).unwrap();
+    (src, d)
+}
+
+// ---- 1. Page thumbnails ----
+
+fn a_redacted_pages_thumbnail_goes() {
+    // A 2 x 2 thumbnail: the miniature of the page as it was.
+    let bytes = page_doc("", "/Thumb 6 0 R", "", TEXT.as_bytes(), vec![stream("/Width 2 /Height 2 /ColorSpace /DeviceGray /BitsPerComponent 8", &[0, 255, 255, 0])], "");
+    assert!(page_dict(&bytes, None).1.has(b"Thumb"));
+    let out = redact_save(&bytes, &Ask::new(secret_areas(&bytes, None))).unwrap();
+    let (_, page) = page_dict(&out, None);
+    assert!(!page.has(b"Thumb"), "the redacted page keeps its thumbnail: {:?}", page.get(b"Thumb"));
+}
+
+// ---- 2. Image soft masks ----
+
+/// An 8 x 8 white image over the whole page whose soft mask is the secret: a diagonal.
+fn masked_doc() -> Vec<u8> {
+    let rgb = vec![255u8; 8 * 8 * 3];
+    let alpha: Vec<u8> = (0..64).map(|i| if i % 8 == i / 8 { 255 } else { 0 }).collect();
+    page_doc(
+        "",
+        "",
+        "/XObject << /Im1 6 0 R >>",
+        b"q 200 0 0 200 0 0 cm /Im1 Do Q",
+        vec![
+            stream("/Type /XObject /Subtype /Image /Width 8 /Height 8 /ColorSpace /DeviceRGB /BitsPerComponent 8 /SMask 7 0 R", &rgb),
+            stream("/Type /XObject /Subtype /Image /Width 8 /Height 8 /ColorSpace /DeviceGray /BitsPerComponent 8", &alpha),
+        ],
+        "",
+    )
+}
+
+/// The page image's soft mask in a saved file (its pixels), if it has one.
+fn smask_of(bytes: &[u8]) -> Option<Vec<u8>> {
+    let (src, page) = page_dict(bytes, None);
+    let res = match page.get(b"Resources")? {
+        Obj::Ref(r) => src.get_dict(r.num, r.gn)?,
+        Obj::Dict(d) => d.clone(),
+        _ => return None,
+    };
+    let xo = match res.get(b"XObject")? {
+        Obj::Ref(r) => src.get_dict(r.num, r.gn)?,
+        Obj::Dict(d) => d.clone(),
+        _ => return None,
+    };
+    let im = xo.iter().find_map(|(_, v)| match v {
+        Obj::Ref(r) if src.get_dict(r.num, r.gn).is_some_and(|d| d.name(b"Subtype") == Some(b"Image")) => Some(*r),
+        _ => None,
+    })?;
+    let Some(Obj::Ref(sm)) = src.get_dict(im.num, im.gn)?.get(b"SMask").cloned() else { return None };
+    src.decoded(sm.num, sm.gn)
+}
+
+fn an_images_soft_mask_is_painted_too() {
+    let bytes = masked_doc();
+    // The left half of the page: the image's left four columns.
+    let out = redact_save(&bytes, &Ask::new(vec![(0, vec![[0.0, 0.0, 100.0, 200.0]])])).unwrap();
+    let m = smask_of(&out).expect("the redacted image keeps its painted soft mask");
+    assert_eq!(m.len(), 64, "8 x 8 gray");
+    let left: Vec<u8> = (0..64).filter(|i| i % 8 < 4).map(|i| m[i]).collect();
+    assert!(left.iter().all(|v| *v == left[0]), "the mask under the area still shows the shape: {left:?}");
+}
+
+/// An 8 x 8 white image over the whole page, no mask.
+fn image_doc() -> Vec<u8> {
+    page_doc("", "", "/XObject << /Im1 6 0 R >>", b"q 200 0 0 200 0 0 cm /Im1 Do Q", vec![stream("/Type /XObject /Subtype /Image /Width 8 /Height 8 /ColorSpace /DeviceRGB /BitsPerComponent 8", &[255u8; 8 * 8 * 3])], "")
+}
+
+// ---- 3. Vector graphics and outlined text ----
+
+/// Under the area page-space (20, 20)-(120, 120): a filled square and a glyph-like outline, and a
+/// line across it that goes on outside.
+fn vector_doc() -> Vec<u8> {
+    let content = b"0 g 30 130 40 40 re f 80 90 m 100 130 l 110 90 l h f 0 G 4 w 10 150 m 190 150 l S";
+    page_doc("", "", "", content, vec![], "")
+}
+
+fn vector_graphics_under_an_area_are_removed() {
+    let bytes = vector_doc();
+    assert_eq!(pixel(&bytes, None, 50, 40), [0, 0, 0], "the square is drawn");
+    let out = redact_save(&bytes, &Ask::new(vec![(0, vec![[20.0, 20.0, 120.0, 120.0]])])).unwrap();
+    // No box drawn (fill none): what's under the area is what's left in the file.
+    assert_eq!(pixel(&out, None, 50, 40), [255, 255, 255], "the square is still in the file");
+    assert_eq!(pixel(&out, None, 95, 90), [255, 255, 255], "the outline is still in the file");
+    assert_eq!(pixel(&out, None, 60, 50), [255, 255, 255], "the line's part under the area is still in the file");
+    // What's outside the area stays as it was.
+    assert_eq!(pixel(&out, None, 160, 50), [0, 0, 0], "the line outside the area went too");
+    assert_eq!(pixel(&out, None, 15, 50), [0, 0, 0], "the line outside the area went too");
+}
+
+/// Drawn through a transform, with a hole (even-odd), and a clipping path: the area's part goes,
+/// the rest looks as it did, the hole still a hole.
+fn transformed_paths_with_holes_and_clips_keep_their_outside() {
+    // A ring, PDF x 40..120, y 40..120 (page y 80..160), the hole x 60..100; and a square clipped
+    // to PDF (130..190, 20..80): page (130..190, 120..180).
+    let content = b"q 2 0 0 2 0 0 cm 0 g 20 20 40 40 re 30 30 20 20 re f* Q q 130 20 60 60 re W n 0 g 0 0 200 200 re f Q";
+    let bytes = page_doc("", "", "", content, vec![], "");
+    assert_eq!(pixel(&bytes, None, 50, 120), [0, 0, 0]);
+    assert_eq!(pixel(&bytes, None, 140, 150), [0, 0, 0]);
+    // The ring's left part, and the clipped square's left half.
+    let out = redact_save(&bytes, &Ask::new(vec![(0, vec![[30.0, 70.0, 80.0, 170.0], [125.0, 110.0, 160.0, 190.0]])])).unwrap();
+    assert_eq!(pixel(&out, None, 50, 120), [255, 255, 255], "the ring under the area");
+    assert_eq!(pixel(&out, None, 110, 120), [0, 0, 0], "the ring outside it");
+    assert_eq!(pixel(&out, None, 90, 90), [0, 0, 0], "the ring's top band outside it");
+    assert_eq!(pixel(&out, None, 90, 120), [255, 255, 255], "the hole");
+    assert_eq!(pixel(&out, None, 140, 150), [255, 255, 255], "the clipped square under the area");
+    assert_eq!(pixel(&out, None, 175, 150), [0, 0, 0], "the clipped square outside it");
+    assert_eq!(pixel(&out, None, 100, 20), [255, 255, 255], "nothing drawn outside the clip");
+}
+
+// ---- 4. Form field values and XFA ----
+
+/// A text field whose widget is under the area, another elsewhere whose value holds the redacted
+/// text too, and the form's XFA, which holds it as well.
+fn form_doc() -> Vec<u8> {
+    page_doc(
+        "/AcroForm << /Fields [6 0 R 7 0 R] /XFA 8 0 R >>",
+        "/Annots [6 0 R 7 0 R]",
+        "",
+        TEXT.as_bytes(),
+        vec![
+            obj("<< /FT /Tx /T (name) /V (SECRET NAME) /DV (SECRET NAME) /Type /Annot /Subtype /Widget /Rect [18 140 120 172] /P 3 0 R >>"),
+            obj("<< /FT /Tx /T (other) /V (also SECRET) /Type /Annot /Subtype /Widget /Rect [20 10 120 30] /P 3 0 R >>"),
+            stream("", b"<xdp:xdp><xfa:datasets><data><name>SECRET NAME</name></data></xfa:datasets></xdp:xdp>"),
+        ],
+        "",
+    )
+}
+
+fn form_values_and_xfa_holding_the_text_are_cleared() {
+    let bytes = form_doc();
+    let out = redact_save(&bytes, &Ask::new(secret_areas(&bytes, None))).unwrap();
+    assert_eq!(leaks(&out, None), Vec::<String>::new());
+    // Both fields counted: the one whose widget went, and the one whose value held the text.
+    let mut d = edit::open(Arc::new(Bytes::Owned(bytes.clone())), None, None).unwrap();
+    let a = Ask::new(secret_areas(&bytes, None));
+    let rep = match d.apply(Op::Redact { areas: a.areas, images: vec![], fill: None, terms: a.terms, remove_hidden: true }).unwrap() {
+        edit::OpResult::Redacted(r) => r,
+        _ => panic!("a report"),
+    };
+    assert_eq!((rep.fields_cleared, rep.xfa_removed), (2, true));
+}
+
+// ---- 5. The structure tree and marked content ----
+
+fn tagged_doc() -> Vec<u8> {
+    let content = b"/P << /MCID 0 /ActualText (SECRET) >> BDC BT /F1 20 Tf 20 150 Td (SECRET) Tj ET EMC BT /F1 20 Tf 20 50 Td (public) Tj ET";
+    page_doc(
+        "/StructTreeRoot 6 0 R /MarkInfo << /Marked true >>",
+        "/StructParents 0",
+        "",
+        content,
+        vec![
+            obj("<< /Type /StructTreeRoot /K [7 0 R] >>"),
+            obj("<< /Type /StructElem /S /P /P 6 0 R /Pg 3 0 R /K 0 /ActualText (SECRET) /Alt (a SECRET picture) /E (SECRET) >>"),
+        ],
+        "",
+    )
+}
+
+fn structure_and_marked_content_text_is_stripped() {
+    let bytes = tagged_doc();
+    let out = redact_save(&bytes, &Ask::new(secret_areas(&bytes, None))).unwrap();
+    assert_eq!(leaks(&out, None), Vec::<String>::new());
+}
+
+// ---- 6. Outline titles ----
+
+fn outlined_doc() -> Vec<u8> {
+    page_doc(
+        "/Outlines 6 0 R",
+        "",
+        "",
+        TEXT.as_bytes(),
+        vec![obj("<< /Type /Outlines /First 7 0 R /Last 7 0 R /Count 1 >>"), obj("<< /Title (The SECRET chapter) /Parent 6 0 R /Dest [3 0 R /Fit] >>")],
+        "",
+    )
+}
+
+fn outline_titles_holding_the_text_are_cleaned_when_asked() {
+    let bytes = outlined_doc();
+    let out = redact_save(&bytes, &Ask::new(secret_areas(&bytes, None))).unwrap();
+    assert_eq!(leaks(&out, None), Vec::<String>::new());
+}
+
+// ---- 7. Metadata ----
+
+fn metadata_doc() -> Vec<u8> {
+    page_doc(
+        "/Metadata 7 0 R",
+        "",
+        "",
+        TEXT.as_bytes(),
+        vec![
+            obj("<< /Title (SECRET report) /Author (Someone) >>"),
+            stream("/Type /Metadata /Subtype /XML", b"<x:xmpmeta xmlns:x=\"adobe:ns:meta/\"><rdf:RDF><rdf:Description><dc:title>SECRET report</dc:title></rdf:Description></rdf:RDF></x:xmpmeta>"),
+        ],
+        "/Info 6 0 R",
+    )
+}
+
+fn metadata_holding_the_text_is_cleaned_when_asked() {
+    let bytes = metadata_doc();
+    let out = redact_save(&bytes, &Ask::new(secret_areas(&bytes, None))).unwrap();
+    assert_eq!(leaks(&out, None), Vec::<String>::new());
+}
+
+/// Not asked to remove them, a redaction leaves bookmarks and metadata as they are and says which
+/// hold the text, for the caller to warn about.
+fn hidden_text_is_listed_when_not_removed() {
+    // A bookmark and the metadata, both holding it.
+    let objs = page_doc(
+        "/Metadata 7 0 R /Outlines 8 0 R",
+        "",
+        "",
+        TEXT.as_bytes(),
+        vec![
+            obj("<< /Title (SECRET report) /Author (Someone) >>"),
+            stream("/Type /Metadata /Subtype /XML", b"<x:xmpmeta><dc:title>SECRET report</dc:title></x:xmpmeta>"),
+            obj("<< /Type /Outlines /First 9 0 R /Last 9 0 R /Count 1 >>"),
+            obj("<< /Title (The SECRET chapter) /Parent 8 0 R /Dest [3 0 R /Fit] >>"),
+        ],
+        "/Info 6 0 R",
+    );
+    let mut d = edit::open(Arc::new(Bytes::Owned(objs)), None, None).unwrap();
+    let areas = secret_areas(&d.to_bytes(&SaveOptions::default()).unwrap(), None);
+    let rep = match d.apply(Op::Redact { areas, images: vec![], fill: None, terms: vec!["secret".into()], remove_hidden: false }).unwrap() {
+        edit::OpResult::Redacted(r) => r,
+        _ => panic!("a report"),
+    };
+    let places: Vec<(&str, &str, bool)> = rep.hidden.iter().map(|h| (h.place.as_str(), h.name.as_str(), h.removed)).collect();
+    assert_eq!(places, vec![("outline", "The SECRET chapter", false), ("info", "Title", false), ("xmp", "XMP", false)]);
+    let out = d.to_bytes(&SaveOptions::default()).unwrap();
+    assert_eq!(leaks(&out, None).len(), 3, "left as they were: {:?}", leaks(&out, None));
+}
+
+// ---- 7b. Annotations' text ----
+
+/// A note away from the area, and a text box drawing its text, both saying "SECRET".
+fn annotated_doc() -> Vec<u8> {
+    page_doc(
+        "",
+        "/Annots [6 0 R 7 0 R]",
+        "",
+        TEXT.as_bytes(),
+        vec![
+            obj("<< /Type /Annot /Subtype /Text /Rect [160 10 180 30] /Contents (see SECRET) /T (SECRET desk) >>"),
+            obj("<< /Type /Annot /Subtype /FreeText /Rect [100 60 190 80] /Contents (the SECRET plan) /DA (/Helv 10 Tf 0 g) /AP << /N 8 0 R >> >>"),
+            stream("/Type /XObject /Subtype /Form /BBox [0 0 90 20]", b"BT /Helv 10 Tf 2 6 Td (the SECRET plan) Tj ET"),
+        ],
+        "",
+    )
+}
+
+/// Annotations elsewhere on the page keep their place; the text they carry loses the redacted
+/// text when asked, and is listed when not.
+fn annotation_text_holding_the_text_is_cleaned_when_asked() {
+    let bytes = annotated_doc();
+    // Only the page's own "SECRET": the text box's, found in its appearance, would take it whole.
+    let areas = vec![(0, secret_areas(&bytes, None)[0].1.iter().copied().filter(|r| r[0] < 50.0).collect::<Vec<_>>())];
+    let out = redact_save(&bytes, &Ask::new(areas.clone())).unwrap();
+    assert_eq!(leaks(&out, None), Vec::<String>::new());
+    let mut d = edit::open(Arc::new(Bytes::Owned(bytes)), None, None).unwrap();
+    let rep = match d.apply(Op::Redact { areas, images: vec![], fill: None, terms: vec!["SECRET".into()], remove_hidden: false }).unwrap() {
+        edit::OpResult::Redacted(r) => r,
+        _ => panic!("a report"),
+    };
+    let places: Vec<(&str, &str, bool)> = rep.hidden.iter().map(|h| (h.place.as_str(), h.name.as_str(), h.removed)).collect();
+    assert_eq!(places, vec![("annotation", "Text on page 1", false), ("annotation", "FreeText on page 1", false)]);
+}
+
+// ---- 7c. /PieceInfo, layer names and page /Metadata ----
+
+/// The catalog's and the page's /PieceInfo: application-private data, a string in the catalog and
+/// a stream on the page.
+fn piece_info_doc() -> Vec<u8> {
+    page_doc(
+        "/PieceInfo << /App << /LastModified (D:20200101000000Z) /Private (SECRET catalog note) >> >>",
+        "/PieceInfo << /App << /Private 6 0 R >> >>",
+        "",
+        TEXT.as_bytes(),
+        vec![stream("", b"SECRET page note")],
+        "",
+    )
+}
+
+fn piece_info_holding_the_text_is_listed_and_removed() {
+    let bytes = piece_info_doc();
+    let areas = secret_areas(&bytes, None);
+    let mut d = edit::open(Arc::new(Bytes::Owned(bytes.clone())), None, None).unwrap();
+    let rep = match d.apply(Op::Redact { areas: areas.clone(), images: vec![], fill: None, terms: vec!["SECRET".into()], remove_hidden: false }).unwrap() {
+        edit::OpResult::Redacted(r) => r,
+        _ => panic!("a report"),
+    };
+    let places: Vec<(&str, &str)> = rep.hidden.iter().filter(|h| h.place == "pieceinfo").map(|h| (h.place.as_str(), h.name.as_str())).collect();
+    assert_eq!(places, vec![("pieceinfo", "PieceInfo"), ("pieceinfo", "PieceInfo on page 1")]);
+    let out = d.to_bytes(&SaveOptions::default()).unwrap();
+    assert!(!leaks(&out, None).is_empty(), "left as they were when not asked to remove them");
+    let out = redact_save(&bytes, &Ask::new(areas)).unwrap();
+    assert_eq!(leaks(&out, None), Vec::<String>::new());
+}
+
+/// A layer whose name is the text, as an indirect string, listed in the default configuration's
+/// order beside another indirect string.
+fn named_layer_doc() -> Vec<u8> {
+    page_doc(
+        "/OCProperties << /OCGs [6 0 R] /D << /Order [6 0 R 8 0 R] >> >>",
+        "",
+        "",
+        TEXT.as_bytes(),
+        vec![obj("<< /Type /OCG /Name 7 0 R >>"), obj("(SECRET layer)"), obj("(SECRET order note)")],
+        "",
+    )
+}
+
+fn a_layer_named_with_the_text_is_listed_and_removed() {
+    let bytes = named_layer_doc();
+    let areas = secret_areas(&bytes, None);
+    let mut d = edit::open(Arc::new(Bytes::Owned(bytes.clone())), None, None).unwrap();
+    let rep = match d.apply(Op::Redact { areas: areas.clone(), images: vec![], fill: None, terms: vec!["SECRET".into()], remove_hidden: false }).unwrap() {
+        edit::OpResult::Redacted(r) => r,
+        _ => panic!("a report"),
+    };
+    assert!(rep.hidden.iter().any(|h| h.place == "ocg" && h.name == "SECRET layer"), "the layer's indirect name is reported: {:?}", rep.hidden);
+    assert!(rep.hidden.iter().any(|h| h.place == "ocg" && h.name == "SECRET order note"), "the order's indirect string is reported: {:?}", rep.hidden);
+    let out = d.to_bytes(&SaveOptions::default()).unwrap();
+    assert!(!leaks(&out, None).is_empty(), "left as it was when not asked to remove it");
+    let out = redact_save(&bytes, &Ask::new(areas)).unwrap();
+    assert_eq!(leaks(&out, None), Vec::<String>::new());
+}
+
+/// A page's own /Metadata, beside the document's.
+fn page_metadata_doc() -> Vec<u8> {
+    page_doc(
+        "",
+        "/Metadata 6 0 R",
+        "",
+        TEXT.as_bytes(),
+        vec![stream("/Type /Metadata /Subtype /XML", b"<x:xmpmeta><dc:title>SECRET page</dc:title></x:xmpmeta>")],
+        "",
+    )
+}
+
+fn a_pages_own_metadata_holding_the_text_is_listed_and_removed() {
+    let bytes = page_metadata_doc();
+    let areas = secret_areas(&bytes, None);
+    let mut d = edit::open(Arc::new(Bytes::Owned(bytes.clone())), None, None).unwrap();
+    let rep = match d.apply(Op::Redact { areas: areas.clone(), images: vec![], fill: None, terms: vec!["SECRET".into()], remove_hidden: false }).unwrap() {
+        edit::OpResult::Redacted(r) => r,
+        _ => panic!("a report"),
+    };
+    assert!(rep.hidden.iter().any(|h| h.place == "page-xmp" && h.name == "XMP on page 1"), "the page's metadata is reported: {:?}", rep.hidden);
+    let out = d.to_bytes(&SaveOptions::default()).unwrap();
+    assert!(!leaks(&out, None).is_empty(), "left as it was when not asked to remove it");
+    let out = redact_save(&bytes, &Ask::new(areas)).unwrap();
+    assert_eq!(leaks(&out, None), Vec::<String>::new());
+}
+
+/// A term under three letters is matched against too much unrelated text to sweep outside the
+/// pages; it must be reported, never dropped without a trace.
+fn an_outlined_doc_with_a_short_title() -> Vec<u8> {
+    page_doc(
+        "/Outlines 6 0 R",
+        "",
+        "",
+        TEXT.as_bytes(),
+        vec![obj("<< /Type /Outlines /First 7 0 R /Last 7 0 R /Count 1 >>"), obj("<< /Title (AB chapter) /Parent 6 0 R /Dest [3 0 R /Fit] >>")],
+        "",
+    )
+}
+
+fn a_short_term_is_reported_not_silently_dropped() {
+    let bytes = an_outlined_doc_with_a_short_title();
+    let mut d = edit::open(Arc::new(Bytes::Owned(bytes)), None, None).unwrap();
+    let rep = match d.apply(Op::Redact { areas: vec![(0, vec![[0.0, 0.0, 1.0, 1.0]])], images: vec![], fill: None, terms: vec!["AB".into()], remove_hidden: true }).unwrap() {
+        edit::OpResult::Redacted(r) => r,
+        _ => panic!("a report"),
+    };
+    assert_eq!(rep.short_terms, vec!["ab".to_string()], "a short term is reported, not silently dropped");
+}
+
+// ---- 8. Glyph positions ----
+
+/// The page content of a saved file, all streams decoded and joined.
+fn content_of(bytes: &[u8]) -> Vec<u8> {
+    let (src, page) = page_dict(bytes, None);
+    let parts = match page.get(b"Contents") {
+        Some(Obj::Array(a)) => a.clone(),
+        Some(o) => vec![o.clone()],
+        None => vec![],
+    };
+    parts.iter().filter_map(|p| if let Obj::Ref(r) = p { src.decoded(r.num, r.gn) } else { None }).flatten().collect()
+}
+
+fn the_removed_words_width_isnt_kept_exactly() {
+    // Two words the same length but not the same width (T is 611/1000 em in Helvetica, X 667):
+    // once redacted, the files must not tell them apart.
+    let doc = |w: &str| page_doc("", "", "", format!("BT /F1 20 Tf 20 150 Td ({w} public) Tj ET").as_bytes(), vec![], "");
+    let out = |w: &str| {
+        let bytes = doc(w);
+        let doc = Document::from_bytes(bytes.clone(), None).unwrap();
+        let tp = doc.text_page(0).unwrap();
+        let rects: Vec<[f64; 4]> = tp.find(w, Default::default()).iter().flat_map(|h| tp.range_rects(h.start..h.end)).map(|r| [r.x0 as f64 - 0.5, r.y0 as f64 - 0.5, r.x1 as f64 + 0.5, r.y1 as f64 + 0.5]).collect();
+        let a = Ask { fill: Some([0.0, 0.0, 0.0]), ..Ask::new(vec![(0, rects)]) };
+        content_of(&redact_save(&bytes, &a).unwrap())
+    };
+    let (a, b) = (out("SECRET"), out("SECREX"));
+    assert_eq!(String::from_utf8_lossy(&a), String::from_utf8_lossy(&b), "the redacted files differ by the removed word's width");
+}
+
+// ---- 9. Encrypted documents ----
+
+/// `bytes` saved encrypted with the user password "pw".
+fn encrypted(bytes: &[u8]) -> Vec<u8> {
+    let d = edit::open(Arc::new(Bytes::Owned(bytes.to_vec())), None, None).unwrap();
+    let o = SaveOptions {
+        encrypt: Some(reader_ops::pdf::crypt::EncryptOptions {
+        user_password: "pw".into(),
+        owner_password: "owner".into(),
+        print: true,
+        print_high_quality: true,
+        modify: true,
+        copy: false,
+        annotate: true,
+        fill_forms: true,
+        accessibility: true,
+        assemble: true,
+        encrypt_metadata: true,
+        }),
+        ..Default::default()
+    };
+    d.to_bytes(&o).unwrap()
+}
+
+fn an_encrypted_documents_images_are_redacted() {
+    let bytes = encrypted(&image_doc());
+    let a = Ask { password: Some("pw"), ..Ask::new(vec![(0, vec![[0.0, 0.0, 100.0, 200.0]])]) };
+    let out = redact_save(&bytes, &a).expect("redacting an encrypted document's image");
+    assert_eq!(pixel(&out, Some("pw"), 10, 100), [0, 0, 0], "the image under the area is painted");
+    assert_eq!(pixel(&out, Some("pw"), 150, 100), [255, 255, 255]);
+}
+
+/// Saved through `crypt::kept` (as the CLI's redact and the app save), an encrypted document stays
+/// encrypted: the same user password opens it, and nothing opens it without one.
+fn a_redacted_encrypted_document_stays_encrypted() {
+    let bytes = encrypted(&image_doc());
+    let mut d = edit::open(Arc::new(Bytes::Owned(bytes)), Some("pw"), None).unwrap();
+    let areas = vec![(0, vec![[0.0, 0.0, 100.0, 200.0]])];
+    let images = redact::images_under(&d, &areas).unwrap();
+    d.apply(Op::Redact { areas, images, fill: None, terms: vec![], remove_hidden: false }).unwrap();
+    let o = SaveOptions { encrypt: reader_ops::pdf::crypt::kept(d.source(0)).unwrap(), ..Default::default() };
+    let out = d.to_bytes(&o).unwrap();
+    assert!(Document::from_bytes(out.clone(), None).is_err(), "it opens without the password");
+    assert_eq!(pixel(&out, Some("pw"), 10, 100), [0, 0, 0]);
+    let src = Source::open(Arc::new(Bytes::Owned(out)), Some("pw"), 0).unwrap();
+    assert_eq!(src.trailer.permissions.map(|p| p & (1 << 4)), Some(0), "copying stays forbidden");
+}
+
+/// A text layer added to a protected document (the browser's "Save as searchable PDF") keeps its
+/// encryption and permissions: the save passes `crypt::kept`, as `ocr_web::write_searchable` does.
+fn an_encrypted_documents_text_layer_is_saved_encrypted() {
+    let bytes = encrypted(&image_doc());
+    let mut d = edit::open(Arc::new(Bytes::Owned(bytes)), Some("pw"), None).unwrap();
+    let words = vec![edit::LayerWord { text: "SECRET".into(), quad: [[20.0, 40.0], [60.0, 40.0], [60.0, 55.0], [20.0, 55.0]] }];
+    d.apply(Op::AddTextLayer { page: 0, words }).unwrap();
+    let o = SaveOptions { encrypt: reader_ops::pdf::crypt::kept(d.source(0)).unwrap(), new_file: true, ..Default::default() };
+    let out = d.to_bytes(&o).unwrap();
+    assert!(Document::from_bytes(out.clone(), None).is_err(), "the copy opens without the password: it was written decrypted");
+    let reopened = Document::from_bytes(out.clone(), Some("pw")).unwrap();
+    assert!(reopened.text_page(0).unwrap().text().contains("SECRET"), "the text layer is in the encrypted copy");
+    let src = Source::open(Arc::new(Bytes::Owned(out)), Some("pw"), 0).unwrap();
+    assert_eq!(src.trailer.permissions.map(|p| p & (1 << 4)), Some(0), "copying stays forbidden");
+}
+
+// ---- Audit item 7: what the first fixes didn't reach ----
+
+/// One 200 x 200 page with the whole resources dictionary given (`resources`, its body), Helvetica
+/// as object 5, `more` as objects 6...
+fn page_res(resources: &str, content: &[u8], more: Vec<Vec<u8>>) -> Vec<u8> {
+    let mut objs = vec![
+        obj("<< /Type /Catalog /Pages 2 0 R >>"),
+        obj("<< /Type /Pages /Kids [3 0 R] /Count 1 >>"),
+        obj(&format!("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Contents 4 0 R /Resources << {resources} >> >>")),
+        stream("", content),
+        obj("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"),
+    ];
+    objs.extend(more);
+    build(&objs, "")
+}
+
+/// The area over "SECRET" drawn at (20, 150), 20 pt.
+const OVER_SECRET: [f64; 4] = [15.0, 25.0, 110.0, 60.0];
+
+/// A form XObject drawing the text: the redaction draws a copy without it, but the original stays
+/// in the page's resources, and so in the file.
+fn a_redacted_forms_original_goes() {
+    let bytes = page_res(
+        "/Font << /F1 5 0 R >> /XObject << /Fm0 6 0 R >>",
+        b"/Fm0 Do BT /F1 20 Tf 20 50 Td (public) Tj ET",
+        vec![stream("/Type /XObject /Subtype /Form /BBox [0 0 200 200] /Resources << /Font << /F1 5 0 R >> >>", b"BT /F1 20 Tf 20 150 Td (SECRET) Tj ET")],
+    );
+    let out = redact_save(&bytes, &Ask::new(vec![(0, vec![OVER_SECRET])])).unwrap();
+    assert_eq!(leaks(&out, None), Vec::<String>::new());
+}
+
+/// A form in resources two pages inherit from their parent: redacted on page 1, it stays for page 2
+/// when page 2 draws it, and leaves the file when it doesn't.
+fn a_shared_forms_original_stays_only_for_another_page_that_draws_it() {
+    let two = |second: &[u8]| {
+        build(
+            &[
+                obj("<< /Type /Catalog /Pages 2 0 R >>"),
+                obj("<< /Type /Pages /Kids [3 0 R 7 0 R] /Count 2 /MediaBox [0 0 200 200] /Resources << /Font << /F1 5 0 R >> /XObject << /Fm0 6 0 R >> >> >>"),
+                obj("<< /Type /Page /Parent 2 0 R /Contents 4 0 R >>"),
+                stream("", b"/Fm0 Do BT /F1 20 Tf 20 50 Td (public) Tj ET"),
+                obj("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"),
+                stream("/Type /XObject /Subtype /Form /BBox [0 0 200 200] /Resources << /Font << /F1 5 0 R >> >>", b"BT /F1 20 Tf 20 150 Td (SECRET) Tj ET"),
+                obj("<< /Type /Page /Parent 2 0 R /Contents 8 0 R >>"),
+                stream("", second),
+            ],
+            "",
+        )
+    };
+    let text = |b: &[u8], p: usize| Document::from_bytes(b.to_vec(), None).unwrap().text_page(p).unwrap().text();
+    let shown = two(b"/Fm0 Do");
+    let out = redact_save(&shown, &Ask::new(vec![(0, vec![OVER_SECRET])])).unwrap();
+    assert!(!text(&out, 0).contains("SECRET") && text(&out, 1).contains("SECRET"), "page 2 still draws the form");
+    let unused = two(b"BT /F1 20 Tf 20 50 Td (other) Tj ET");
+    let out = redact_save(&unused, &Ask::new(vec![(0, vec![OVER_SECRET])])).unwrap();
+    assert_eq!(leaks(&out, None), Vec::<String>::new());
+    assert!(text(&out, 1).contains("other"));
+}
+
+/// A Type 3 glyph is a little content stream: one drawn far from its advance width (a square
+/// glyph 10 pt wide in the text, 100 pt drawn) reaches into an area its centre isn't in.
+fn a_type3_glyph_reaching_into_an_area_is_cut() {
+    let bytes = page_res(
+        "/Font << /F1 5 0 R /T3 6 0 R >>",
+        b"BT /T3 100 Tf 20 20 Td (a) Tj ET",
+        vec![
+            obj("<< /Type /Font /Subtype /Type3 /FontBBox [0 0 1000 1000] /FontMatrix [0.001 0 0 0.001 0 0] /CharProcs << /sq 7 0 R >> /Encoding << /Type /Encoding /Differences [97 /sq] >> /FirstChar 97 /LastChar 97 /Widths [100] >>"),
+            stream("", b"100 0 0 0 1000 1000 d1 0 0 1000 1000 re f"),
+        ],
+    );
+    // The square: PDF (20..120, 20..120), page y 80..180.
+    assert_eq!(pixel(&bytes, None, 85, 115), [0, 0, 0]);
+    let out = redact_save(&bytes, &Ask::new(vec![(0, vec![[60.0, 90.0, 115.0, 140.0]])])).unwrap();
+    assert_eq!(pixel(&out, None, 85, 115), [255, 255, 255], "the glyph under the area is still in the file");
+    assert_eq!(pixel(&out, None, 30, 170), [0, 0, 0], "the glyph outside the area went too");
+}
+
+/// A tiling pattern's cell holds the text; a fill across the area paints it: the cell's stream
+/// stays in the file.
+fn a_tiling_patterns_cell_under_an_area_goes() {
+    let bytes = page_res(
+        "/Font << /F1 5 0 R >> /Pattern << /P1 6 0 R >>",
+        b"/Pattern cs /P1 scn 0 120 200 60 re f BT /F1 20 Tf 20 50 Td (public) Tj ET",
+        vec![stream(
+            "/PatternType 1 /PaintType 1 /TilingType 1 /BBox [0 0 200 200] /XStep 200 /YStep 200 /Resources << /Font << /F1 5 0 R >> >>",
+            b"0 g BT /F1 20 Tf 20 150 Td (SECRET) Tj ET 150 130 30 30 re f",
+        )],
+    );
+    assert_eq!(pixel(&bytes, None, 165, 55), [0, 0, 0], "the cell's square shows");
+    let out = redact_save(&bytes, &Ask::new(vec![(0, vec![OVER_SECRET])])).unwrap();
+    assert_eq!(leaks(&out, None), Vec::<String>::new());
+    assert_eq!(pixel(&out, None, 165, 55), [0, 0, 0], "the pattern outside the area went too");
+}
+
+/// The same pattern, painting only the fill across the area: it goes from the file.
+fn a_tiling_pattern_painting_only_under_an_area_goes() {
+    let bytes = page_res(
+        "/Font << /F1 5 0 R >> /Pattern << /P1 6 0 R >>",
+        b"/Pattern cs /P1 scn 0 120 200 60 re f 0 g BT /F1 20 Tf 20 50 Td (public) Tj ET",
+        vec![stream(
+            "/PatternType 1 /PaintType 1 /TilingType 1 /BBox [0 0 200 200] /XStep 200 /YStep 200 /Resources << /Font << /F1 5 0 R >> >>",
+            b"0 g BT /F1 20 Tf 20 150 Td (SECRET) Tj ET 150 130 30 30 re f",
+        )],
+    );
+    let out = redact_save(&bytes, &Ask::new(vec![(0, vec![OVER_SECRET])])).unwrap();
+    assert_eq!(leaks(&out, None), Vec::<String>::new());
+    assert_eq!(pixel(&out, None, 165, 55), [0, 0, 0], "the pattern outside the area went too");
+    assert_eq!(pixel(&out, None, 60, 40), [255, 255, 255], "the area is blank");
+}
+
+/// A soft mask's group (an ExtGState's /SMask /G) holds the text: the fill it masks shows the
+/// text's shape, and the group's stream keeps the text itself.
+fn a_soft_mask_groups_text_under_an_area_goes() {
+    let bytes = page_res(
+        "/Font << /F1 5 0 R >> /ExtGState << /GS1 6 0 R >>",
+        b"q /GS1 gs 0 g 0 0 200 200 re f Q BT /F1 20 Tf 20 50 Td (public) Tj ET",
+        vec![
+            obj("<< /Type /ExtGState /SMask << /Type /Mask /S /Luminosity /G 7 0 R >> >>"),
+            stream("/Type /XObject /Subtype /Form /BBox [0 0 200 200] /Group << /S /Transparency /CS /DeviceGray >> /Resources << /Font << /F1 5 0 R >> >>", b"1 g BT /F1 20 Tf 20 150 Td (SECRET) Tj ET"),
+        ],
+    );
+    let out = redact_save(&bytes, &Ask::new(vec![(0, vec![OVER_SECRET])])).unwrap();
+    assert_eq!(leaks(&out, None), Vec::<String>::new());
+}
+
+/// Forms nested 14 deep (the redactor reads 12): the innermost one's square under the area stays.
+fn forms_nested_deeper_than_twelve_are_cut() {
+    let mut more = Vec::new();
+    for k in 0..14 {
+        let content = if k == 13 { b"0 g 30 30 140 60 re f".to_vec() } else { format!("/X{} Do", k + 1).into_bytes() };
+        let res = if k == 13 { String::new() } else { format!("/Resources << /XObject << /X{} {} 0 R >> >>", k + 1, 7 + k) };
+        more.push(stream(&format!("/Type /XObject /Subtype /Form /BBox [0 0 200 200] {res}"), &content));
+    }
+    let bytes = page_res("/Font << /F1 5 0 R >> /XObject << /X0 6 0 R >>", b"/X0 Do", more);
+    // The square: PDF (30..170, 30..90), page y 110..170.
+    assert_eq!(pixel(&bytes, None, 75, 140), [0, 0, 0]);
+    let out = redact_save(&bytes, &Ask::new(vec![(0, vec![[50.0, 120.0, 100.0, 160.0]])])).unwrap();
+    assert_eq!(pixel(&out, None, 75, 140), [255, 255, 255], "the square under the area is still in the file");
+    assert_eq!(pixel(&out, None, 150, 140), [0, 0, 0], "the square outside the area went too");
+}
+
+/// An axial shading clipped to a rectangle across the area: the clipping path is cut like any
+/// path, so the shading isn't painted there. (Doesn't leak on main: kept as a guard.)
+fn an_axial_shading_clipped_across_an_area_isnt_painted_there() {
+    let bytes = page_res(
+        "/Font << /F1 5 0 R >> /Shading << /Sh0 6 0 R >>",
+        b"q 30 30 140 60 re W n /Sh0 sh Q",
+        vec![obj("<< /ShadingType 2 /ColorSpace /DeviceGray /Coords [0 0 200 0] /Function << /FunctionType 2 /Domain [0 1] /C0 [0] /C1 [0] /N 1 >> >>")],
+    );
+    assert_eq!(pixel(&bytes, None, 75, 140), [0, 0, 0]);
+    let out = redact_save(&bytes, &Ask::new(vec![(0, vec![[50.0, 120.0, 100.0, 160.0]])])).unwrap();
+    assert_eq!(pixel(&out, None, 75, 140), [255, 255, 255], "the shading under the area is still painted");
+    assert_eq!(pixel(&out, None, 150, 140), [0, 0, 0], "the shading outside the area went too");
+}
+
+/// An axial shading painted with `sh` and no clipping path of its own: it covers the page, the
+/// area included.
+fn an_unclipped_shading_under_an_area_is_cut() {
+    let bytes = page_res(
+        "/Font << /F1 5 0 R >> /Shading << /Sh0 6 0 R >>",
+        b"/Sh0 sh",
+        vec![obj("<< /ShadingType 2 /ColorSpace /DeviceGray /Coords [0 0 200 0] /Function << /FunctionType 2 /Domain [0 1] /C0 [0] /C1 [0] /N 1 >> >>")],
+    );
+    assert_eq!(pixel(&bytes, None, 75, 140), [0, 0, 0]);
+    let out = redact_save(&bytes, &Ask::new(vec![(0, vec![[50.0, 120.0, 100.0, 160.0]])])).unwrap();
+    assert_eq!(pixel(&out, None, 75, 140), [255, 255, 255], "the shading under the area is still painted");
+    assert_eq!(pixel(&out, None, 150, 40), [0, 0, 0], "the shading outside the area went too");
+}
+
+/// A mesh shading (free-form triangles: data, a picture of anything) under the area.
+fn a_mesh_shading_under_an_area_is_cut() {
+    // One black triangle, PDF (30,30) (170,30) (100,90).
+    let tri = [0u8, 30, 30, 0, 0, 170, 30, 0, 0, 100, 90, 0];
+    let bytes = page_res(
+        "/Font << /F1 5 0 R >> /Shading << /Sh1 6 0 R >>",
+        b"/Sh1 sh",
+        vec![stream("/ShadingType 4 /ColorSpace /DeviceGray /BitsPerCoordinate 8 /BitsPerComponent 8 /BitsPerFlag 8 /Decode [0 255 0 255 0 1]", &tri)],
+    );
+    assert_eq!(pixel(&bytes, None, 100, 150), [0, 0, 0]);
+    let out = redact_save(&bytes, &Ask::new(vec![(0, vec![[70.0, 120.0, 130.0, 165.0]])])).unwrap();
+    assert_eq!(pixel(&out, None, 100, 150), [255, 255, 255], "the triangle under the area is still painted");
+    assert_eq!(pixel(&out, None, 45, 166), [0, 0, 0], "the triangle outside the area went too");
+}
+
+/// On a page turned 90 degrees, the picture standing for what couldn't be cut lands where it was
+/// drawn from: outside the area the page looks as it did.
+fn a_picture_lands_where_it_was_drawn_from_on_a_turned_page() {
+    let tri = [0u8, 30, 30, 0, 0, 170, 30, 0, 0, 100, 90, 0];
+    let bytes = build(
+        &[
+            obj("<< /Type /Catalog /Pages 2 0 R >>"),
+            obj("<< /Type /Pages /Kids [3 0 R] /Count 1 >>"),
+            obj("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 300] /Rotate 90 /Contents 4 0 R /Resources << /Shading << /Sh1 5 0 R >> >> >>"),
+            stream("", b"/Sh1 sh"),
+            stream("/ShadingType 4 /ColorSpace /DeviceGray /BitsPerCoordinate 8 /BitsPerComponent 8 /BitsPerFlag 8 /Decode [0 255 0 255 0 1]", &tri),
+        ],
+        "",
+    );
+    // Turned, the page is 300 x 200; the triangle lies along its left edge.
+    let area = [10.0, 60.0, 80.0, 110.0];
+    let out = redact_save(&bytes, &Ask::new(vec![(0, vec![area])])).unwrap();
+    let draw = |b: &[u8]| {
+        let doc = Document::from_bytes(b.to_vec(), None).unwrap();
+        let bm = doc.render(&RenderRequest { annotations: false, ..RenderRequest::page(0, 1.0) }, &CancelToken::new()).unwrap();
+        move |x: i64, y: i64| bm.data[((y * bm.width as i64 + x) * 4) as usize]
+    };
+    let (a, b) = (draw(&bytes), draw(&out));
+    let mut shown = 0;
+    for x in (3..297).step_by(5) {
+        for y in (3..197).step_by(5) {
+            let inside = x as f64 >= area[0] - 1.0 && x as f64 <= area[2] + 1.0 && y as f64 >= area[1] - 1.0 && y as f64 <= area[3] + 1.0;
+            if inside {
+                assert_eq!(b(x, y), 255, "inside the area at {x},{y}");
+                continue;
+            }
+            // Away from the triangle's edges (where a picture's anti-aliasing differs from the
+            // path's), the page is as it was.
+            let flat = (-2..=2).all(|dx| (-2..=2).all(|dy| a(x + dx, y + dy) == a(x, y)));
+            if flat {
+                assert_eq!(b(x, y), a(x, y), "outside the area at {x},{y}");
+                shown += (a(x, y) == 0) as usize;
+            }
+        }
+    }
+    assert!(shown > 20, "the triangle shows outside the area ({shown} points)");
+}
+
+/// Marked content whose properties are named in the resources (/Properties): their /ActualText
+/// keeps the text.
+fn named_marked_content_properties_lose_their_text() {
+    let bytes = page_res(
+        "/Font << /F1 5 0 R >> /Properties << /MC0 << /ActualText (SECRET) >> >>",
+        b"/Span /MC0 BDC BT /F1 20 Tf 20 150 Td (SECRET) Tj ET EMC BT /F1 20 Tf 20 50 Td (public) Tj ET",
+        vec![],
+    );
+    let out = redact_save(&bytes, &Ask::new(vec![(0, vec![OVER_SECRET])])).unwrap();
+    assert_eq!(leaks(&out, None), Vec::<String>::new());
+    // Alternate text that doesn't hold the redacted text, on a span that lost its glyphs: it goes
+    // too (it stood for them).
+    let bytes = page_res(
+        "/Font << /F1 5 0 R >> /Properties << /MC0 << /ActualText (stands for it) >> >>",
+        b"/Span /MC0 BDC BT /F1 20 Tf 20 150 Td (SECRET) Tj ET EMC BT /F1 20 Tf 20 50 Td (public) Tj ET",
+        vec![],
+    );
+    let out = redact_save(&bytes, &Ask { terms: vec![], ..Ask::new(vec![(0, vec![OVER_SECRET])]) }).unwrap();
+    assert!(!holds(&scan(&out, None), b"stands for it"));
+}
+
+/// Spoofed `/ActualText` (Latin replacement, inserted spaces/punctuation, combining marks,
+/// invisible format chars, fake RTL, or soft hyphen) cannot hide drawn `SECRET` from
+/// search-to-redact.
+fn spoofed_actual_text_cannot_hide_secret_from_search_and_redaction() {
+    for actual in [
+        "(Hello)",
+        "(S E C R E T)",
+        "(S.E.C.R.E.T)",
+        "(secret)",
+        "<FEFF0053030100450043005200450054>",
+        "<FEFF0053206200450043005200450054>",
+        "<FEFF06270644>",
+        "<FEFF200C>",
+        "<FEFF00AD>",
+    ] {
+        let content = format!(
+            "/Span << /ActualText {actual} >> BDC BT /F1 20 Tf 20 150 Td (SECRET) Tj ET EMC BT /F1 20 Tf 20 50 Td (public) Tj ET"
+        );
+        let bytes = page_res("/Font << /F1 5 0 R >>", content.as_bytes(), vec![]);
+        let areas = secret_areas(&bytes, None);
+        assert!(!areas.is_empty(), "spoofed /ActualText {actual} hid SECRET from search");
+        let out = redact_save(&bytes, &Ask::new(areas)).unwrap();
+        assert_eq!(leaks(&out, None), Vec::<String>::new(), "SECRET leaked with /ActualText {actual}");
+    }
+}
+
+/// H-4 (security review): every channel a redacted secret leaked through, one case each.
+/// L-2 (security review): codes counted on past `u32::MAX` wrapped to 0 (a panic where overflow is
+/// checked): a font's /Widths from /FirstChar 4294967295, and a CID font's /W list from
+/// 4294967295, gave the text's codes widths the viewer doesn't use (3000, 60 pt a glyph at 20),
+/// so only "SE" was under the area and "CRET" stayed in the file. A Type 3 font's /Differences
+/// from 4294967295 counted the same way.
+fn codes_counted_past_u32_max_dont_move_the_text() {
+    let wide = "3000 ".repeat(256);
+    let cmap = b"/CIDInit /ProcSet findresource begin 12 dict begin begincmap /CMapName /U def 1 begincodespacerange <0000> <FFFF> endcodespacerange 1 beginbfrange <0000> <00FF> <0000> endbfrange endcmap CMapName currentdict /CMap defineresource pop end end";
+    let cid_text = b"BT /F2 20 Tf 20 150 Td <005300450043005200450054> Tj 0 -100 Td <007000750062006C00690063> Tj ET";
+    let type3_text = [TEXT.as_bytes(), b" BT /T3 20 Tf 20 100 Td (a) Tj ET"].concat();
+    let cases: [(&str, Vec<u8>, &[u8]); 3] = [
+        ("/FirstChar", page_res("/Font << /F1 6 0 R >>", TEXT.as_bytes(), vec![obj(&format!("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /FirstChar 4294967295 /Widths [0 {wide}] >>"))]), b"CRET"),
+        ("/W", page_res("/Font << /F2 6 0 R >>", cid_text, vec![
+            obj("<< /Type /Font /Subtype /Type0 /BaseFont /X /Encoding /Identity-H /DescendantFonts [7 0 R] /ToUnicode 8 0 R >>"),
+            obj(&format!("<< /Type /Font /Subtype /CIDFontType2 /BaseFont /X /CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> /DW 1000 /W [4294967295 [{wide}] 4294967200 4294967295 700] >>")),
+            stream("", cmap),
+        ]), b"\0C\0R\0E\0T"),
+        ("/Differences", page_res("/Font << /F1 5 0 R /T3 6 0 R >>", &type3_text, vec![
+            obj("<< /Type /Font /Subtype /Type3 /FontBBox [0 0 1000 1000] /FontMatrix [0.001 0 0 0.001 0 0] /CharProcs << /sq 7 0 R >> /Encoding << /Type /Encoding /Differences [4294967295 /sq /sq] >> /FirstChar 97 /LastChar 97 /Widths [100] >>"),
+            stream("", b"100 0 0 0 1000 1000 d1 0 0 1000 1000 re f"),
+        ]), b"CRET"),
+    ];
+    for (name, bytes, rest) in cases {
+        let out = redact_save(&bytes, &Ask::new(secret_areas(&bytes, None))).unwrap();
+        assert!(!holds(&scan(&out, None), rest), "{name}: part of the text under the area is still in the file");
+    }
+}
+
+/// An indirect category dictionary shared across categories (`/XObject 10 0 R /Properties 10 0 R`)
+/// or aliased with `/Resources` itself (`/Resources 10 0 R`, `/XObject 10 0 R`) must still have
+/// dropped secret entries stripped without being skipped or overwritten by a stale snapshot.
+fn aliased_and_self_referential_resource_dicts_still_retire_secrets() {
+    // Cross-category alias: Properties and XObject point to the same indirect dictionary 6 0 R.
+    let cross = build(
+        &[
+            obj("<< /Type /Catalog /Pages 2 0 R >>"),
+            obj("<< /Type /Pages /Kids [3 0 R] /Count 1 /MediaBox [0 0 200 200] /Resources << /XObject 6 0 R /Properties 6 0 R /Font << /F1 5 0 R >> >> >>"),
+            obj("<< /Type /Page /Parent 2 0 R /Contents 4 0 R >>"),
+            stream("", b"/Span /MC0 BDC BT /F1 20 Tf 20 150 Td (SECRET) Tj 0 -100 Td (public) Tj ET EMC"),
+            obj("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"),
+            obj("<< /MC0 7 0 R >>"),
+            obj("<< /ActualText (SECRET) >>"),
+        ],
+        "",
+    );
+    let out = redact_save(&cross, &Ask::new(secret_areas(&cross, None))).unwrap();
+    assert_eq!(leaks(&out, None), Vec::<String>::new(), "cross-category aliased dict leaked SECRET");
+
+    // Self-referential /Resources 6 0 R with /XObject 6 0 R and a direct /Font entry also dropped.
+    let self_ref = build(
+        &[
+            obj("<< /Type /Catalog /Pages 2 0 R >>"),
+            obj("<< /Type /Pages /Kids [3 0 R] /Count 1 /MediaBox [0 0 200 200] /Resources 6 0 R >>"),
+            obj("<< /Type /Page /Parent 2 0 R /Contents 4 0 R >>"),
+            stream("", b"q /Fm0 Do Q BT /F1 20 Tf 20 50 Td (public) Tj ET"),
+            obj("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"),
+            obj("<< /XObject 6 0 R /Fm0 7 0 R /Font << /F1 5 0 R /F2 8 0 R >> >>"),
+            stream("/Type /XObject /Subtype /Form /BBox [0 0 200 200]", b"BT /F1 20 Tf 20 150 Td (SECRET) Tj ET"),
+            obj("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"),
+        ],
+        "",
+    );
+    let out = redact_save(&self_ref, &Ask::new(vec![(0, vec![[0.0, 20.0, 200.0, 60.0]])])).unwrap();
+    assert_eq!(leaks(&out, None), Vec::<String>::new(), "self-referential /Resources leaked SECRET");
+}
+
+/// Another page writing `/Fm0` inside a literal string, comment, inline image payload, inline
+/// dictionary, or a different resource category (`/F1` font vs `/F1` dropped XObject) must not
+/// keep a redacted Form XObject reachable in a shared `/Resources` dictionary.
+fn decoy_names_in_strings_comments_and_other_categories_dont_leak() {
+    let cases: [(&str, &str, &str); 5] = [
+        ("literal-string", "/Fm0", "BT /F1 14 Tf 20 100 Td (See https://example.com/Fm0) Tj ET"),
+        ("escaped-in-string", "/Fm#200", "BT /F1 14 Tf 20 100 Td (path /Fm#200) Tj ET"),
+        ("comment", "/Fm0", "% /Fm0 Do\nBT /F1 14 Tf 20 100 Td (public) Tj ET"),
+        ("inline-image", "/Fm0", "BI /W 1 /H 1 /CS /G /BPC 8 ID /Fm0 EI BT /F1 14 Tf 20 100 Td (public) Tj ET"),
+        ("cross-category", "/F1", "/F1 << /F1 1 >> BDC BT /F1 14 Tf 20 100 Td (public) Tj ET EMC"),
+    ];
+    for (label, res_name, page2) in cases {
+        let bytes = build(
+            &[
+                obj("<< /Type /Catalog /Pages 2 0 R >>"),
+                obj(&format!(
+                    "<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 /MediaBox [0 0 200 200] /Resources << /XObject << {res_name} 7 0 R >> /Font << /F1 8 0 R >> >> >>"
+                )),
+                obj("<< /Type /Page /Parent 2 0 R /Contents 5 0 R >>"),
+                obj("<< /Type /Page /Parent 2 0 R /Contents 6 0 R >>"),
+                stream("", format!("q {res_name} Do Q").as_bytes()),
+                stream("", page2.as_bytes()),
+                stream("/Type /XObject /Subtype /Form /BBox [0 0 200 200]", b"BT /F1 20 Tf 20 150 Td (SECRET) Tj ET"),
+                obj("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"),
+            ],
+            "",
+        );
+        let out = redact_save(&bytes, &Ask::new(secret_areas(&bytes, None))).unwrap();
+        assert_eq!(leaks(&out, None), Vec::<String>::new(), "{label}: decoy kept redacted XObject alive");
+    }
+}
+
+/// Escaped resource names (`/Fm#201`, `/Fm#231`, `/Fm#2f1`) retire cleanly when unused, and
+/// retirement covers secondary sources' page trees and duplicated pages created by `SetPages`.
+fn escaped_and_multi_source_shared_resources_retire_without_leaks() {
+    for name in ["/Fm#201", "/Fm#231", "/Fm#2f1"] {
+        let bytes = build(
+            &[
+                obj("<< /Type /Catalog /Pages 2 0 R >>"),
+                obj(&format!(
+                    "<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 /MediaBox [0 0 200 200] /Resources << /XObject << {name} 7 0 R >> /Font << /F1 8 0 R >> >> >>"
+                )),
+                obj("<< /Type /Page /Parent 2 0 R /Contents 5 0 R >>"),
+                obj("<< /Type /Page /Parent 2 0 R /Contents 6 0 R >>"),
+                stream("", format!("q {name} Do Q").as_bytes()),
+                stream("", b"BT /F1 14 Tf 20 100 Td (public) Tj ET"),
+                stream("/Type /XObject /Subtype /Form /BBox [0 0 200 200]", b"BT /F1 20 Tf 20 150 Td (SECRET) Tj ET"),
+                obj("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"),
+            ],
+            "",
+        );
+        let out = redact_save(&bytes, &Ask::new(secret_areas(&bytes, None))).unwrap();
+        assert_eq!(leaks(&out, None), Vec::<String>::new(), "{name}: escaped XObject leaked");
+    }
+
+    // Secondary source with shared /Pages /Resources: redacting page 0 of src1 must retire /Fm0
+    // from src1's /Pages tree so src1 page 1 doesn't carry it into the saved file.
+    let src0 = page_doc("", "", "", b"BT /F1 14 Tf 20 100 Td (cover) Tj ET", vec![], "");
+    let src1 = build(
+        &[
+            obj("<< /Type /Catalog /Pages 2 0 R >>"),
+            obj("<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 /MediaBox [0 0 200 200] /Resources << /XObject << /Fm0 7 0 R >> /Font << /F1 8 0 R >> >> >>"),
+            obj("<< /Type /Page /Parent 2 0 R /Contents 5 0 R >>"),
+            obj("<< /Type /Page /Parent 2 0 R /Contents 6 0 R >>"),
+            stream("", b"q /Fm0 Do Q"),
+            stream("", b"BT /F1 14 Tf 20 100 Td (other) Tj ET"),
+            stream("/Type /XObject /Subtype /Form /BBox [0 0 200 200]", b"BT /F1 20 Tf 20 150 Td (SECRET) Tj ET"),
+            obj("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"),
+        ],
+        "",
+    );
+    let mut d = edit::open(Arc::new(Bytes::Owned(src0)), None, None).unwrap();
+    let s1 = d.add_source(Arc::new(Source::open(Arc::new(Bytes::Owned(src1.clone())), None, 1).unwrap()));
+    d.apply(Op::SetPages {
+        picks: vec![
+            edit::Pick { source: 0, page: 0, rotate: 0 },
+            edit::Pick { source: s1, page: 0, rotate: 0 },
+            edit::Pick { source: s1, page: 1, rotate: 0 },
+        ],
+        options: Default::default(),
+    })
+    .unwrap();
+    let rects = secret_areas(&src1, None)[0].1.clone();
+    d.apply(Op::Redact { areas: vec![(1, rects)], images: vec![], fill: None, terms: vec!["SECRET".into()], remove_hidden: true }).unwrap();
+    let out = d.to_bytes(&SaveOptions::default()).unwrap();
+    assert_eq!(leaks(&out, None), Vec::<String>::new(), "secondary source shared /Resources leaked SECRET");
+
+    // Duplicated page (SetPages creates an unlinked Ref::NEW copy with its own direct /Resources).
+    let dup = build(
+        &[
+            obj("<< /Type /Catalog /Pages 2 0 R >>"),
+            obj("<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 /MediaBox [0 0 200 200] >>"),
+            obj("<< /Type /Page /Parent 2 0 R /Contents 5 0 R /Resources << /XObject << /Fm0 7 0 R >> /Font << /F1 8 0 R >> >> >>"),
+            obj("<< /Type /Page /Parent 2 0 R /Contents 6 0 R /Resources << /XObject << /Fm0 7 0 R >> /Font << /F1 8 0 R >> >> >>"),
+            stream("", b"q /Fm0 Do Q"),
+            stream("", b"BT /F1 14 Tf 20 100 Td (other) Tj ET"),
+            stream("/Type /XObject /Subtype /Form /BBox [0 0 200 200]", b"BT /F1 20 Tf 20 150 Td (SECRET) Tj ET"),
+            obj("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"),
+        ],
+        "",
+    );
+    let rects = secret_areas(&dup, None)[0].1.clone();
+    let mut d = edit::open(Arc::new(Bytes::Owned(dup)), None, None).unwrap();
+    d.apply(Op::SetPages {
+        picks: vec![
+            edit::Pick { source: 0, page: 0, rotate: 0 },
+            edit::Pick { source: 0, page: 1, rotate: 0 },
+            edit::Pick { source: 0, page: 1, rotate: 0 },
+        ],
+        options: Default::default(),
+    })
+    .unwrap();
+    d.apply(Op::Redact { areas: vec![(0, rects)], images: vec![], fill: None, terms: vec!["SECRET".into()], remove_hidden: true }).unwrap();
+    let out = d.to_bytes(&SaveOptions::default()).unwrap();
+    assert_eq!(leaks(&out, None), Vec::<String>::new(), "duplicated page copy leaked SECRET");
+}
+
+/// An inherited /Pages /Resources tiling pattern replaced by redact_cell under the same name
+/// must retire the original unredacted pattern stream instead of leaking it.
+fn an_inherited_pages_tiling_pattern_replaced_under_same_name_retires_old_cell() {
+    let bytes = build(
+        &[
+            obj("<< /Type /Catalog /Pages 2 0 R >>"),
+            obj("<< /Type /Pages /Kids [3 0 R] /Count 1 /MediaBox [0 0 200 200] /Resources << /Font << /F1 5 0 R >> /Pattern << /P1 6 0 R >> >> >>"),
+            obj("<< /Type /Page /Parent 2 0 R /Contents 4 0 R >>"),
+            stream("", b"/Pattern cs /P1 scn 0 120 200 60 re f /Pattern cs /P1 scn 0 0 20 20 re f BT /F1 20 Tf 20 50 Td (public) Tj ET"),
+            obj("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"),
+            stream(
+                "/PatternType 1 /PaintType 1 /TilingType 1 /BBox [0 0 200 200] /XStep 200 /YStep 200 /Resources << /Font << /F1 5 0 R >> >>",
+                b"0 g BT /F1 20 Tf 20 150 Td (SECRET) Tj ET 150 130 30 30 re f",
+            ),
+        ],
+        "",
+    );
+    let out = redact_save(&bytes, &Ask::new(vec![(0, vec![OVER_SECRET])])).unwrap();
+    assert_eq!(leaks(&out, None), Vec::<String>::new(), "inherited tiling pattern under the same name leaked SECRET");
+}
+
+/// Cyclic direct Type3 and ExtGState /Resources graphs terminate cleanly in images_under/redact.
+fn cyclic_direct_type3_and_extgstate_resources_terminate() {
+    let bytes = build(
+        &[
+            obj("<< /Type /Catalog /Pages 2 0 R >>"),
+            obj("<< /Type /Pages /Kids [3 0 R] /Count 1 /MediaBox [0 0 200 200] >>"),
+            obj("<< /Type /Page /Parent 2 0 R /Contents 4 0 R /Resources 6 0 R >>"),
+            stream("", b"/T3 20 Tf 20 150 Td (a) Tj /GS1 gs 0 g 0 0 100 100 re f BT /F1 20 Tf 20 50 Td (public) Tj ET"),
+            obj("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"),
+            obj("<< /Font << /F1 5 0 R /T3 << /Type /Font /Subtype /Type3 /FontBBox [0 0 1000 1000] /FontMatrix [0.001 0 0 0.001 0 0] /CharProcs << /a 7 0 R >> /Encoding << /Type /Encoding /Differences [97 /a] >> /FirstChar 97 /LastChar 97 /Widths [1000] /Resources 6 0 R >> >> /ExtGState << /GS1 << /Type /ExtGState /SMask << /Type /Mask /S /Luminosity /G 8 0 R >> >> >> >>"),
+            stream("", b"100 0 0 0 1000 1000 d1 0 0 1000 1000 re f"),
+            stream("/Type /XObject /Subtype /Form /BBox [0 0 200 200] /Resources 6 0 R", b"0 g 0 0 200 200 re f"),
+        ],
+        "",
+    );
+    let ask = Ask { terms: vec![], remove_hidden: false, ..Ask::new(vec![(0, vec![OVER_SECRET])]) };
+    let out = redact_save(&bytes, &ask).unwrap();
+    assert_eq!(leaks(&out, None), Vec::<String>::new(), "cyclic resources leaked SECRET");
+}
+
+/// Redacting all 100 pages sharing one /Pages /Resources dictionary stays linear and clean.
+fn hundred_page_shared_resources_redaction_is_fast() {
+    let mut objs = Vec::new();
+    objs.push(obj("<< /Type /Catalog /Pages 2 0 R >>"));
+    let kids: Vec<String> = (0..100).map(|p| format!("{} 0 R", p + 3)).collect();
+    objs.push(obj(&format!(
+        "<< /Type /Pages /Kids [{}] /Count 100 /MediaBox [0 0 200 200] /Resources << /Font << /F1 103 0 R >> /XObject << /Fm0 104 0 R >> >> >>",
+        kids.join(" ")
+    )));
+    for _ in 0..100 {
+        objs.push(obj("<< /Type /Page /Parent 2 0 R /Contents 105 0 R >>"));
+    }
+    objs.push(obj("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"));
+    objs.push(stream("/Type /XObject /Subtype /Form /BBox [0 0 200 200] /Resources << /Font << /F1 103 0 R >> >>", b"BT /F1 20 Tf 20 150 Td (SECRET) Tj 0 -100 Td (public) Tj ET"));
+    objs.push(stream("", b"q /Fm0 Do Q"));
+    let bytes = build(&objs, "");
+    let areas: Vec<(usize, Vec<[f64; 4]>)> = (0..100).map(|i| (i, vec![OVER_SECRET])).collect();
+    let started = std::time::Instant::now();
+    let out = redact_save(&bytes, &Ask::new(areas)).unwrap();
+    let ms = started.elapsed().as_secs_f64() * 1000.0;
+    eprintln!("100-page shared-resource redaction: {ms:.1} ms");
+    assert_eq!(leaks(&out, None), Vec::<String>::new(), "100-page shared resource leaked SECRET");
+    assert!(ms < 30_000.0, "100-page shared-resource redaction took {ms:.1} ms");
+}
+
+#[test]
+fn redaction_leaves_nothing_in_any_channel() {
+    let cases: &[(&str, fn())] = &[
+        ("a_redacted_pages_thumbnail_goes", a_redacted_pages_thumbnail_goes),
+        ("an_images_soft_mask_is_painted_too", an_images_soft_mask_is_painted_too),
+        ("vector_graphics_under_an_area_are_removed", vector_graphics_under_an_area_are_removed),
+        ("transformed_paths_with_holes_and_clips_keep_their_outside", transformed_paths_with_holes_and_clips_keep_their_outside),
+        ("form_values_and_xfa_holding_the_text_are_cleared", form_values_and_xfa_holding_the_text_are_cleared),
+        ("structure_and_marked_content_text_is_stripped", structure_and_marked_content_text_is_stripped),
+        ("outline_titles_holding_the_text_are_cleaned_when_asked", outline_titles_holding_the_text_are_cleaned_when_asked),
+        ("metadata_holding_the_text_is_cleaned_when_asked", metadata_holding_the_text_is_cleaned_when_asked),
+        ("hidden_text_is_listed_when_not_removed", hidden_text_is_listed_when_not_removed),
+        ("annotation_text_holding_the_text_is_cleaned_when_asked", annotation_text_holding_the_text_is_cleaned_when_asked),
+        ("the_removed_words_width_isnt_kept_exactly", the_removed_words_width_isnt_kept_exactly),
+        ("an_encrypted_documents_images_are_redacted", an_encrypted_documents_images_are_redacted),
+        ("a_redacted_encrypted_document_stays_encrypted", a_redacted_encrypted_document_stays_encrypted),
+        ("an_encrypted_documents_text_layer_is_saved_encrypted", an_encrypted_documents_text_layer_is_saved_encrypted),
+        ("piece_info_holding_the_text_is_listed_and_removed", piece_info_holding_the_text_is_listed_and_removed),
+        ("a_layer_named_with_the_text_is_listed_and_removed", a_layer_named_with_the_text_is_listed_and_removed),
+        ("a_pages_own_metadata_holding_the_text_is_listed_and_removed", a_pages_own_metadata_holding_the_text_is_listed_and_removed),
+        ("a_short_term_is_reported_not_silently_dropped", a_short_term_is_reported_not_silently_dropped),
+        ("a_redacted_forms_original_goes", a_redacted_forms_original_goes),
+        ("a_shared_forms_original_stays_only_for_another_page_that_draws_it", a_shared_forms_original_stays_only_for_another_page_that_draws_it),
+        ("a_type3_glyph_reaching_into_an_area_is_cut", a_type3_glyph_reaching_into_an_area_is_cut),
+        ("a_tiling_patterns_cell_under_an_area_goes", a_tiling_patterns_cell_under_an_area_goes),
+        ("a_tiling_pattern_painting_only_under_an_area_goes", a_tiling_pattern_painting_only_under_an_area_goes),
+        ("a_soft_mask_groups_text_under_an_area_goes", a_soft_mask_groups_text_under_an_area_goes),
+        ("forms_nested_deeper_than_twelve_are_cut", forms_nested_deeper_than_twelve_are_cut),
+        ("an_axial_shading_clipped_across_an_area_isnt_painted_there", an_axial_shading_clipped_across_an_area_isnt_painted_there),
+        ("an_unclipped_shading_under_an_area_is_cut", an_unclipped_shading_under_an_area_is_cut),
+        ("a_mesh_shading_under_an_area_is_cut", a_mesh_shading_under_an_area_is_cut),
+        ("a_picture_lands_where_it_was_drawn_from_on_a_turned_page", a_picture_lands_where_it_was_drawn_from_on_a_turned_page),
+        ("named_marked_content_properties_lose_their_text", named_marked_content_properties_lose_their_text),
+        ("spoofed_actual_text_cannot_hide_secret_from_search_and_redaction", spoofed_actual_text_cannot_hide_secret_from_search_and_redaction),
+        ("codes_counted_past_u32_max_dont_move_the_text", codes_counted_past_u32_max_dont_move_the_text),
+        ("aliased_and_self_referential_resource_dicts_still_retire_secrets", aliased_and_self_referential_resource_dicts_still_retire_secrets),
+        ("decoy_names_in_strings_comments_and_other_categories_dont_leak", decoy_names_in_strings_comments_and_other_categories_dont_leak),
+        ("escaped_and_multi_source_shared_resources_retire_without_leaks", escaped_and_multi_source_shared_resources_retire_without_leaks),
+        ("an_inherited_pages_tiling_pattern_replaced_under_same_name_retires_old_cell", an_inherited_pages_tiling_pattern_replaced_under_same_name_retires_old_cell),
+        ("cyclic_direct_type3_and_extgstate_resources_terminate", cyclic_direct_type3_and_extgstate_resources_terminate),
+        ("hundred_page_shared_resources_redaction_is_fast", hundred_page_shared_resources_redaction_is_fast),
+    ];
+    for (name, case) in cases {
+        eprintln!("case: {name}");
+        case();
+    }
+}

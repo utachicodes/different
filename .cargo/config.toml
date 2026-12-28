@@ -1,0 +1,9 @@
+# sccache (the machine-wide rustc-wrapper) can't cache incremental builds, and incremental
+# directories are much of target/'s size. Every worktree of this repo builds without them.
+[build]
+incremental = false
+
+# Windows: the Visual C++ runtime linked in (VCRUNTIME140.dll isn't part of Windows), so the setup,
+# the app and the CLI start on a machine without it. C code (zstd) builds /MT to match.
+[target.'cfg(all(windows, target_env = "msvc"))']
+rustflags = ["-C", "target-feature=+crt-static"]

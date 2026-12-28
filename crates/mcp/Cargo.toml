@@ -1,0 +1,29 @@
+[package]
+name = "reader-mcp"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "The Model Context Protocol's server side over any transport: tools, JSON-RPC, limits and the framing of untrusted content."
+
+[lib]
+# No unit tests or doctests (rustdoc costs a second a crate in cargo test).
+test = false
+doctest = false
+
+[features]
+# A WebSocket client and the few HTTP requests around it, for hosts where this side connects out
+# and serves its tools over the socket (OpenCode's client MCP). Loopback only: no TLS, no proxies.
+ws = ["dep:base64"]
+# The document tools (pages, annotations, forms, content, redact, document) on reader-ops'
+# EditDoc, for the CLI's files and the app's open documents.
+pdf = ["dep:reader-core", "dep:reader-ops", "reader-ops/signing", "dep:reader-export", "dep:reader-js", "dep:zeroize"]
+
+[dependencies]
+serde_json = "1"
+base64 = { version = "0.22", optional = true }
+reader-core = { path = "../core", features = ["ocr"], optional = true }
+reader-ops = { path = "../ops", optional = true }
+reader-js = { path = "../js", optional = true }
+reader-export = { path = "../export", features = ["docx", "xlsx", "json", "files", "edit"], optional = true }
+zeroize = { version = "1", optional = true }

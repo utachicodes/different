@@ -1,0 +1,832 @@
+// Copyright 2025 the Vello Authors
+// SPDX-License-Identifier: Apache-2.0 OR MIT
+
+use crate::fine::macros::{f32x16_painter, u8x16_painter};
+use crate::fine::{PosExt, Splat4thExt, u8_to_f32};
+use crate::kurbo::Point;
+use vello_common::encode::EncodedImage;
+use vello_common::fearless_simd::{
+    Bytes, Select, Simd, SimdBase, SimdFloat, f32x4, f32x16, u8x16, u32x4,
+};
+use vello_common::pixmap::Pixmap;
+use vello_common::simd::element_wise_splat;
+
+/// A painter for nearest-neighbor images with no skewing.
+///
+/// Patched: precomputes the four source row slices once per strip (since `y` is
+/// constant along an unskewed row) and provides a 1:1 `Extend::Pad` fast path
+/// (used by cached glyph bitmaps and grid-aligned reduced images) that
+/// transposes four columns at a time with `store_four_interleaved_u32x4`.
+#[derive(Debug)]
+pub(crate) struct PlainNNImagePainter<'a, S: Simd> {
+    rows: [&'a [vello_common::color::PremulRgba8]; 4],
+    cur_x: f64,
+    x_advance: f64,
+    y_advance_x: f32,
+    x_extend: crate::peniko::Extend,
+    width: usize,
+    width_f32: f32,
+    width_inv: f32,
+    simd: S,
+}
+
+impl<'a, S: Simd> PlainNNImagePainter<'a, S> {
+    pub(crate) fn new(
+        simd: S,
+        image: &'a EncodedImage,
+        pixmap: &'a Pixmap,
+        start_x: f64,
+        start_y: f64,
+    ) -> Self {
+        let w = usize::from(pixmap.width());
+        let h = usize::from(pixmap.height());
+        let width_f32 = w as f32;
+        let height_f32 = h as f32;
+        let start_pos = image.transform * Point::new(start_x, start_y);
+        let x_extend = image.sampler.x_extend;
+        let y_extend = image.sampler.y_extend;
+        let width_inv = if matches!(x_extend, crate::peniko::Extend::Pad) {
+            0.0
+        } else {
+            1.0 / width_f32
+        };
+        let height_inv = if matches!(y_extend, crate::peniko::Extend::Pad) {
+            0.0
+        } else {
+            1.0 / height_f32
+        };
+
+        let y_idx: [u32; 4] = simd.vectorize(
+            #[inline(always)]
+            || {
+                let y_pos = extend_mode(
+                    f32x4::splat_pos(
+                        simd,
+                        start_pos.y as f32,
+                        image.x_advance.y as f32,
+                        image.y_advance.y as f32,
+                    ),
+                    y_extend,
+                    f32x4::splat(simd, height_f32),
+                    f32x4::splat(simd, height_inv),
+                );
+                let yi = y_pos.to_int::<u32x4<S>>();
+                [yi[0], yi[1], yi[2], yi[3]]
+            },
+        );
+
+        let pixels = pixmap.data();
+        let max_y = h.saturating_sub(1);
+        let row = |yi: u32| {
+            let start = (yi as usize).min(max_y) * w;
+            &pixels[start..start + w]
+        };
+        let rows = [row(y_idx[0]), row(y_idx[1]), row(y_idx[2]), row(y_idx[3])];
+
+        Self {
+            rows,
+            cur_x: start_pos.x,
+            x_advance: image.x_advance.x,
+            y_advance_x: image.y_advance.x as f32,
+            x_extend,
+            width: w,
+            width_f32,
+            width_inv,
+            simd,
+        }
+    }
+}
+
+impl<S: Simd> Iterator for PlainNNImagePainter<'_, S> {
+    type Item = u8x16<S>;
+
+    #[inline(always)]
+    fn next(&mut self) -> Option<Self::Item> {
+        let x_pos = extend_mode(
+            f32x4::splat_pos(self.simd, self.cur_x as f32, 0.0, self.y_advance_x),
+            self.x_extend,
+            f32x4::splat(self.simd, self.width_f32),
+            f32x4::splat(self.simd, self.width_inv),
+        );
+        let xi = x_pos.to_int::<u32x4<S>>();
+        let [r0, r1, r2, r3] = self.rows;
+        let max_x = self.width - 1;
+        let samples = u32x4::from_slice(
+            self.simd,
+            &[
+                r0[(xi[0] as usize).min(max_x)].to_u32(),
+                r1[(xi[1] as usize).min(max_x)].to_u32(),
+                r2[(xi[2] as usize).min(max_x)].to_u32(),
+                r3[(xi[3] as usize).min(max_x)].to_u32(),
+            ],
+        )
+        .to_bytes();
+
+        // Step in f64, as `NNImagePainter` does. An f32 running sum drifted (a hundredth
+        // of a source pixel 1537 pixels along a row at 1.875 pixels a sample), so where a pixel's
+        // centre is near a sample's edge a long row took the sample beside it and a shorter one
+        // (a tile's, starting nearer) didn't: a one-pixel seam between a page and its tiles.
+        self.cur_x += self.x_advance;
+
+        Some(samples)
+    }
+}
+
+impl<S: Simd> crate::fine::Painter for PlainNNImagePainter<'_, S> {
+    fn paint_u8(mut self, buf: &mut [u8]) {
+        let simd = self.simd;
+        if matches!(self.x_extend, crate::peniko::Extend::Pad)
+            && self.y_advance_x == 0.0
+            && self.width > 0
+        {
+            let [r0, r1, r2, r3] = self.rows;
+            let w = self.width;
+            let max_x = (w - 1) as isize;
+            let x0 = self.cur_x;
+            // 1:1 translation fast path: require the fractional part to stay well
+            // clear of integer boundaries so `(x0 + i) as f32` has the exact same
+            // truncated integer as `x0.floor() + i` for every column in the strip.
+            if self.x_advance == 1.0
+                && x0.is_finite()
+                && (-1_000_000.0..=1_000_000.0).contains(&x0)
+                && (0.01..=0.99).contains(&(x0 - x0.floor()))
+            {
+                let start = x0.floor() as isize;
+                let cols = buf.len() / 16;
+                simd.vectorize(
+                    #[inline(always)]
+                    || {
+                        let mut i = 0usize;
+                        let mut x = start;
+                        // Leading clamped columns (x < 0).
+                        while i < cols && x < 0 {
+                            let v = u32x4::from_slice(
+                                simd,
+                                &[r0[0].to_u32(), r1[0].to_u32(), r2[0].to_u32(), r3[0].to_u32()],
+                            )
+                            .to_bytes();
+                            v.store_slice(&mut buf[i * 16..(i + 1) * 16]);
+                            i += 1;
+                            x += 1;
+                        }
+                        // In-bounds interior: 4 columns at a time (4x4 u32 transpose).
+                        if i < cols && (x as usize) < w {
+                            let mut ux = x as usize;
+                            let in_end = (cols - i).min(w - ux);
+                            let blocks = in_end / 4;
+                            for _ in 0..blocks {
+                                let load = |r: &[vello_common::color::PremulRgba8]| {
+                                    u32x4::from_slice(
+                                        simd,
+                                        &[
+                                            r[ux].to_u32(),
+                                            r[ux + 1].to_u32(),
+                                            r[ux + 2].to_u32(),
+                                            r[ux + 3].to_u32(),
+                                        ],
+                                    )
+                                };
+                                let mut tmp = [0u32; 16];
+                                simd.store_four_interleaved_u32x4(
+                                    [load(r0), load(r1), load(r2), load(r3)],
+                                    &mut tmp,
+                                );
+                                buf[i * 16..(i + 4) * 16]
+                                    .copy_from_slice(bytemuck::bytes_of(&tmp));
+                                i += 4;
+                                ux += 4;
+                            }
+                            let rem = in_end - blocks * 4;
+                            for _ in 0..rem {
+                                let v = u32x4::from_slice(
+                                    simd,
+                                    &[
+                                        r0[ux].to_u32(),
+                                        r1[ux].to_u32(),
+                                        r2[ux].to_u32(),
+                                        r3[ux].to_u32(),
+                                    ],
+                                )
+                                .to_bytes();
+                                v.store_slice(&mut buf[i * 16..(i + 1) * 16]);
+                                i += 1;
+                                ux += 1;
+                            }
+                            x = ux as isize;
+                        }
+                        // Trailing clamped columns (x >= w).
+                        if i < cols {
+                            let last = max_x as usize;
+                            let _ = x;
+                            let v = u32x4::from_slice(
+                                simd,
+                                &[
+                                    r0[last].to_u32(),
+                                    r1[last].to_u32(),
+                                    r2[last].to_u32(),
+                                    r3[last].to_u32(),
+                                ],
+                            )
+                            .to_bytes();
+                            while i < cols {
+                                v.store_slice(&mut buf[i * 16..(i + 1) * 16]);
+                                i += 1;
+                            }
+                        }
+                    },
+                );
+                return;
+            }
+
+            // General unskewed `Pad` fast path: scalar x (same f64 step and f32
+            // clamp as `Iterator::next`), reusing the four precomputed row slices.
+            let max_f = self.width_f32 - 1.0;
+            let mut cur_x = self.cur_x;
+            let adv = self.x_advance;
+            simd.vectorize(
+                #[inline(always)]
+                || {
+                    for chunk in buf.chunks_exact_mut(16) {
+                        let xf = (cur_x as f32).min(max_f).max(0.0);
+                        let xi = xf as usize;
+                        let v = u32x4::from_slice(
+                            simd,
+                            &[r0[xi].to_u32(), r1[xi].to_u32(), r2[xi].to_u32(), r3[xi].to_u32()],
+                        )
+                        .to_bytes();
+                        v.store_slice(chunk);
+                        cur_x += adv;
+                    }
+                },
+            );
+            return;
+        }
+
+        simd.vectorize(
+            #[inline(always)]
+            || {
+                for chunk in buf.chunks_exact_mut(16) {
+                    let next = self.next().unwrap();
+                    next.store_slice(chunk);
+                }
+            },
+        );
+    }
+
+    fn paint_f32(mut self, buf: &mut [f32]) {
+        use crate::fine::NumericVec;
+        self.simd.vectorize(
+            #[inline(always)]
+            || {
+                for chunk in buf.chunks_exact_mut(16) {
+                    let next = self.next().unwrap();
+                    let converted = f32x16::<S>::from_u8(next.simd, next);
+                    converted.store_slice(chunk);
+                }
+            },
+        );
+    }
+}
+
+/// A painter for nearest-neighbor images with arbitrary transforms.
+#[derive(Debug)]
+pub(crate) struct NNImagePainter<'a, S: Simd> {
+    data: ImagePainterData<'a, S>,
+    simd: S,
+}
+
+impl<'a, S: Simd> NNImagePainter<'a, S> {
+    pub(crate) fn new(
+        simd: S,
+        image: &'a EncodedImage,
+        pixmap: &'a Pixmap,
+        start_x: f64,
+        start_y: f64,
+    ) -> Self {
+        let data = ImagePainterData::new(simd, image, pixmap, start_x, start_y);
+
+        Self { data, simd }
+    }
+}
+
+impl<S: Simd> Iterator for NNImagePainter<'_, S> {
+    type Item = u8x16<S>;
+
+    #[inline(always)]
+    fn next(&mut self) -> Option<Self::Item> {
+        let x_positions = extend_mode(
+            f32x4::splat_pos(
+                self.simd,
+                self.data.cur_pos.x as f32,
+                self.data.x_advances.0,
+                self.data.y_advances.0,
+            ),
+            self.data.image.sampler.x_extend,
+            self.data.width,
+            self.data.width_inv,
+        );
+
+        let y_positions = extend_mode(
+            f32x4::splat_pos(
+                self.simd,
+                self.data.cur_pos.y as f32,
+                self.data.x_advances.1,
+                self.data.y_advances.1,
+            ),
+            self.data.image.sampler.y_extend,
+            self.data.height,
+            self.data.height_inv,
+        );
+
+        let samples = sample(self.simd, &self.data, x_positions, y_positions);
+
+        self.data.cur_pos += self.data.image.x_advance;
+
+        Some(samples)
+    }
+}
+
+u8x16_painter!(NNImagePainter<'_, S>);
+
+/// A painter for images with bilinear or bicubic filtering.
+///
+/// The painter is generic over sampler quality using the const-generic `QUALITY` parameter.
+///
+/// - Set `QUALITY` to `1` for bilinear sampling; or
+/// - set `QUALITY` to `2` for bicubic sampling.
+///
+/// These values for `QUALITY` are the same numeric values as defined by
+/// [`crate::peniko::ImageQuality`].
+#[derive(Debug)]
+pub(crate) struct FilteredImagePainter<'a, S: Simd, const QUALITY: u8> {
+    data: ImagePainterData<'a, S>,
+    simd: S,
+}
+
+impl<'a, S: Simd, const QUALITY: u8> FilteredImagePainter<'a, S, QUALITY> {
+    pub(crate) fn new(
+        simd: S,
+        image: &'a EncodedImage,
+        pixmap: &'a Pixmap,
+        start_x: f64,
+        start_y: f64,
+    ) -> Self {
+        let data = ImagePainterData::new(simd, image, pixmap, start_x, start_y);
+
+        Self { data, simd }
+    }
+}
+
+impl<S: Simd, const QUALITY: u8> Iterator for FilteredImagePainter<'_, S, QUALITY> {
+    type Item = f32x16<S>;
+
+    #[inline(always)]
+    fn next(&mut self) -> Option<Self::Item> {
+        let x_positions = f32x4::splat_pos(
+            self.simd,
+            self.data.cur_pos.x as f32,
+            self.data.x_advances.0,
+            self.data.y_advances.0,
+        );
+
+        let y_positions = f32x4::splat_pos(
+            self.simd,
+            self.data.cur_pos.y as f32,
+            self.data.x_advances.1,
+            self.data.y_advances.1,
+        );
+
+        // We have two versions of filtering: `Medium` (bilinear filtering) and
+        // `High` (bicubic filtering).
+
+        // In bilinear filtering, we sample the pixels of the rectangle that spans the
+        // locations (-0.5, -0.5) and (0.5, 0.5), and weight them by the fractional
+        // x/y position using simple linear interpolation in both dimensions.
+        // In bicubic filtering, we instead span a 4x4 grid around the
+        // center of the location we are sampling, and sample those points
+        // using a cubic filter to weight each location's contribution.
+
+        let x_shifted = x_positions + 0.5;
+        let y_shifted = y_positions + 0.5;
+        let x_base = x_shifted.floor();
+        let y_base = y_shifted.floor();
+        let x_fract = x_shifted - x_base;
+        let y_fract = y_shifted - y_base;
+
+        let mut interpolated_color = f32x16::splat(self.simd, 0.0);
+
+        let sample = |x_pos: f32x4<S>, y_pos: f32x4<S>| {
+            u8_to_f32(sample(self.simd, &self.data, x_pos, y_pos))
+        };
+
+        macro_rules! extend_x {
+            ($idx:expr,$offsets:expr) => {
+                extend_mode(
+                    x_base + $offsets[$idx],
+                    self.data.image.sampler.x_extend,
+                    self.data.width,
+                    self.data.width_inv,
+                )
+            };
+        }
+
+        macro_rules! extend_y {
+            ($idx:expr,$offsets:expr) => {
+                extend_mode(
+                    y_base + $offsets[$idx],
+                    self.data.image.sampler.y_extend,
+                    self.data.height,
+                    self.data.height_inv,
+                )
+            };
+        }
+
+        match QUALITY {
+            // medium quality: bilinear
+            1 => {
+                // <https://github.com/google/skia/blob/220738774f7a0ce4a6c7bd17519a336e5e5dea5b/src/opts/SkRasterPipeline_opts.h#L5039-L5078>
+                let cx = [1.0 - x_fract, x_fract];
+                let cy = [1.0 - y_fract, y_fract];
+
+                // Note that the sum of all cx*cy combinations also yields 1.0 again
+                // (modulo some floating point number impreciseness), ensuring the
+                // colors stay in range.
+
+                const OFFSETS: [f32; 2] = [-1.0, 0.0];
+
+                let x_positions = [extend_x!(0, OFFSETS), extend_x!(1, OFFSETS)];
+
+                let y_positions = [extend_y!(0, OFFSETS), extend_y!(1, OFFSETS)];
+
+                // We sample the corners of rectangle that covers our current position.
+                for x_idx in 0..2 {
+                    let x_positions = x_positions[x_idx];
+
+                    for y_idx in 0..2 {
+                        let y_positions = y_positions[y_idx];
+                        let color_sample = sample(x_positions, y_positions);
+                        let w = element_wise_splat(self.simd, cx[x_idx] * cy[y_idx]);
+
+                        interpolated_color = w.mul_add(color_sample, interpolated_color);
+                    }
+                }
+
+                interpolated_color *= f32x16::splat(self.simd, 1.0 / 255.0);
+            }
+            // high quality: bicubic
+            2 => {
+                // Compare to <https://github.com/google/skia/blob/84ff153b0093fc83f6c77cd10b025c06a12c5604/src/opts/SkRasterPipeline_opts.h#L5030-L5075>.
+                let cx = weights(self.simd, x_fract);
+                let cy = weights(self.simd, y_fract);
+
+                const OFFSETS: [f32; 4] = [-2.0, -1.0, 0.0, 1.0];
+
+                let x_positions = [
+                    extend_x!(0, OFFSETS),
+                    extend_x!(1, OFFSETS),
+                    extend_x!(2, OFFSETS),
+                    extend_x!(3, OFFSETS),
+                ];
+
+                let y_positions = [
+                    extend_y!(0, OFFSETS),
+                    extend_y!(1, OFFSETS),
+                    extend_y!(2, OFFSETS),
+                    extend_y!(3, OFFSETS),
+                ];
+
+                // Note in particular that it is guaranteed that, similarly to bilinear filtering,
+                // the sum of all cx*cy is 1 (modulo some edge cases).
+
+                // We sample the 4x4 grid around the position we are currently looking at.
+                for x_idx in 0..4 {
+                    let x_positions = x_positions[x_idx];
+                    for y_idx in 0..4 {
+                        let y_positions = y_positions[y_idx];
+
+                        let color_sample = sample(x_positions, y_positions);
+                        let w = element_wise_splat(self.simd, cx[x_idx] * cy[y_idx]);
+
+                        interpolated_color = w.mul_add(color_sample, interpolated_color);
+                    }
+                }
+
+                interpolated_color *= f32x16::splat(self.simd, 1.0 / 255.0);
+
+                let alphas = interpolated_color.splat_4th();
+
+                // Due to the nature of the cubic filter, it can happen in certain situations
+                // that one of the color components ends up with a higher value than the
+                // alpha component, which isn't permissible because the color is
+                // premultiplied and would lead to overflows when doing source over
+                // compositing with u8-based values. Because of this, we need to clamp
+                // to the alpha value.
+                interpolated_color = interpolated_color
+                    .min(alphas)
+                    .min(f32x16::splat(self.simd, 1.0))
+                    .max(f32x16::splat(self.simd, 0.0));
+            }
+            _ => panic!(
+                "Unknown value for `FilteredImagePainter`'s const-generic `QUALITY` parameter. Expected `1` for bilinear or `2` for bicubic, got: `{QUALITY}`."
+            ),
+        }
+
+        self.data.cur_pos += self.data.image.x_advance;
+
+        Some(interpolated_color)
+    }
+}
+
+// Bilinear
+f32x16_painter!(FilteredImagePainter<'_, S, 1>);
+// Bicubic
+f32x16_painter!(FilteredImagePainter<'_, S, 2>);
+
+/// Common data used by different image painters
+#[derive(Debug)]
+pub(crate) struct ImagePainterData<'a, S: Simd> {
+    pub(crate) cur_pos: Point,
+    pub(crate) image: &'a EncodedImage,
+    pub(crate) pixmap: &'a Pixmap,
+    pub(crate) x_advances: (f32, f32),
+    pub(crate) y_advances: (f32, f32),
+    pub(crate) height: f32x4<S>,
+    pub(crate) height_inv: f32x4<S>,
+    pub(crate) width: f32x4<S>,
+    pub(crate) width_inv: f32x4<S>,
+    pub(crate) width_u32: u32x4<S>,
+}
+
+impl<'a, S: Simd> ImagePainterData<'a, S> {
+    pub(crate) fn new(
+        simd: S,
+        image: &'a EncodedImage,
+        pixmap: &'a Pixmap,
+        start_x: f64,
+        start_y: f64,
+    ) -> Self {
+        simd.vectorize(
+            #[inline(always)]
+            || {
+                let width = pixmap.width() as f32;
+                let height = pixmap.height() as f32;
+                let start_pos = image.transform * Point::new(start_x, start_y);
+
+                let width_inv = f32x4::splat(simd, 1.0 / width);
+                let height_inv = f32x4::splat(simd, 1.0 / height);
+                let width = f32x4::splat(simd, width);
+                let width_u32 = u32x4::splat(simd, pixmap.width() as u32);
+                let height = f32x4::splat(simd, height);
+
+                let x_advances = (image.x_advance.x as f32, image.x_advance.y as f32);
+                let y_advances = (image.y_advance.x as f32, image.y_advance.y as f32);
+
+                Self {
+                    cur_pos: start_pos,
+                    pixmap,
+                    x_advances,
+                    y_advances,
+                    image,
+                    width,
+                    height,
+                    width_u32,
+                    width_inv,
+                    height_inv,
+                }
+            },
+        )
+    }
+}
+
+#[inline(always)]
+pub(crate) fn sample<S: Simd>(
+    simd: S,
+    data: &ImagePainterData<'_, S>,
+    x_positions: f32x4<S>,
+    y_positions: f32x4<S>,
+) -> u8x16<S> {
+    let idx = x_positions.to_int::<u32x4<S>>() + y_positions.to_int::<u32x4<S>>() * data.width_u32;
+
+    u32x4::from_slice(
+        simd,
+        &[
+            data.pixmap.sample_idx(idx[0]).to_u32(),
+            data.pixmap.sample_idx(idx[1]).to_u32(),
+            data.pixmap.sample_idx(idx[2]).to_u32(),
+            data.pixmap.sample_idx(idx[3]).to_u32(),
+        ],
+    )
+    .to_bytes()
+}
+
+#[inline(always)]
+pub(crate) fn extend_mode<S: Simd>(
+    val: f32x4<S>,
+    extend: crate::peniko::Extend,
+    max: f32x4<S>,
+    inv_max: f32x4<S>,
+) -> f32x4<S> {
+    match extend {
+        // Note that max should be exclusive, so subtract one to enforce that.
+        // Since the maximum image dimensions we support is u16::MAX, subtracting 1 in f32
+        // is enough to ensure that all numbers are subtracted correctly.
+        crate::peniko::Extend::Pad => val.min(max - 1.0).max(0.0),
+        crate::peniko::Extend::Repeat => euclid_mod(val.floor(), max, inv_max),
+        crate::peniko::Extend::Reflect => {
+            let period = max + max;
+            let r = euclid_mod(val.floor(), period, inv_max * 0.5);
+            r.simd_ge(max).select(period - 1.0 - r, r)
+        }
+    }
+}
+
+#[inline(always)]
+fn euclid_mod<S: Simd>(t: f32x4<S>, m: f32x4<S>, inv_m: f32x4<S>) -> f32x4<S> {
+    let q = (t * inv_m).round_ties_even();
+    // Note that `fearless_simd` doesn't guarantee fused multiply-add on all backends, so this
+    // might cause precision issues. Maybe consider using `mul_add_precise`, but this will be slow
+    // on some targets.
+    let r = q.mul_add(-m, t);
+    r.simd_lt(0.0).select(r + m, r)
+}
+
+/// Calculate the weights for a single fractional value.
+fn weights<S: Simd>(simd: S, fract: f32x4<S>) -> [f32x4<S>; 4] {
+    simd.vectorize(
+        #[inline(always)]
+        || {
+            let s = fract.simd;
+            const MF: [[f32; 4]; 4] = mf_resampler();
+
+            [
+                single_weight(
+                    fract,
+                    f32x4::splat(s, MF[0][0]),
+                    f32x4::splat(s, MF[0][1]),
+                    f32x4::splat(s, MF[0][2]),
+                    f32x4::splat(s, MF[0][3]),
+                ),
+                single_weight(
+                    fract,
+                    f32x4::splat(s, MF[1][0]),
+                    f32x4::splat(s, MF[1][1]),
+                    f32x4::splat(s, MF[1][2]),
+                    f32x4::splat(s, MF[1][3]),
+                ),
+                single_weight(
+                    fract,
+                    f32x4::splat(s, MF[2][0]),
+                    f32x4::splat(s, MF[2][1]),
+                    f32x4::splat(s, MF[2][2]),
+                    f32x4::splat(s, MF[2][3]),
+                ),
+                single_weight(
+                    fract,
+                    f32x4::splat(s, MF[3][0]),
+                    f32x4::splat(s, MF[3][1]),
+                    f32x4::splat(s, MF[3][2]),
+                    f32x4::splat(s, MF[3][3]),
+                ),
+            ]
+        },
+    )
+}
+
+/// Calculate a weight based on the fractional value t and the cubic coefficients.
+#[inline(always)]
+fn single_weight<S: Simd>(
+    t: f32x4<S>,
+    a: f32x4<S>,
+    b: f32x4<S>,
+    c: f32x4<S>,
+    d: f32x4<S>,
+) -> f32x4<S> {
+    t.mul_add(d, c).mul_add(t, b).mul_add(t, a)
+}
+
+/// Mitchell filter with the variables B = 1/3 and C = 1/3.
+const fn mf_resampler() -> [[f32; 4]; 4] {
+    cubic_resampler(1.0 / 3.0, 1.0 / 3.0)
+}
+
+/// Cubic resampling logic is borrowed from Skia. See
+/// <https://github.com/google/skia/blob/220fef664978643a47d4559ae9e762b91aba534a/include/core/SkSamplingOptions.h#L33-L50>
+/// for some links to understand how this works. In principle, this macro allows us to define a
+/// resampler kernel based on two variables B and C which can be between 0 and 1, allowing to
+/// change some properties of the cubic interpolation kernel.
+///
+/// As mentioned above, cubic resampling consists of sampling the 16 surrounding pixels of the
+/// target point and interpolating them with a cubic filter.
+/// The generated matrix is 4x4 and represent the coefficients of the cubic function used to
+/// calculate weights based on the `x_fract` and `y_fract` of the location we are looking at.
+const fn cubic_resampler(b: f32, c: f32) -> [[f32; 4]; 4] {
+    [
+        [
+            (1.0 / 6.0) * b,
+            -(3.0 / 6.0) * b - c,
+            (3.0 / 6.0) * b + 2.0 * c,
+            -(1.0 / 6.0) * b - c,
+        ],
+        [
+            1.0 - (2.0 / 6.0) * b,
+            0.0,
+            -3.0 + (12.0 / 6.0) * b + c,
+            2.0 - (9.0 / 6.0) * b - c,
+        ],
+        [
+            (1.0 / 6.0) * b,
+            (3.0 / 6.0) * b + c,
+            3.0 - (15.0 / 6.0) * b - 2.0 * c,
+            -2.0 + (9.0 / 6.0) * b + c,
+        ],
+        [0.0, 0.0, -c, (1.0 / 6.0) * b + c],
+    ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use vello_common::fearless_simd::{Fallback, SimdMask};
+
+    fn assert_extend(mode: crate::peniko::Extend, max: f32, values: [f32; 4], expected: [u32; 4]) {
+        let simd = Fallback::new();
+        let inv_max = f32x4::splat(simd, 1.0 / max);
+        let max = f32x4::splat(simd, max);
+        let values = f32x4::from_slice(simd, &values);
+        let extended = extend_mode(values, mode, max, inv_max).to_int::<u32x4<_>>();
+        let expected = u32x4::from_slice(simd, &expected);
+
+        assert!(
+            extended.simd_eq(expected).all_true(),
+            "expected {expected:?}, got {extended:?}"
+        );
+    }
+
+    #[test]
+    fn taps_at_boundaries() {
+        assert_extend(
+            crate::peniko::Extend::Reflect,
+            2.0,
+            [(-1.0_f32).next_down(); 4],
+            [1; 4],
+        );
+        assert_extend(
+            crate::peniko::Extend::Repeat,
+            3.0,
+            [15.0_f32.next_down(); 4],
+            [2; 4],
+        );
+    }
+
+    #[test]
+    fn repeat() {
+        assert_extend(
+            crate::peniko::Extend::Repeat,
+            10.0,
+            [-f32::EPSILON, -1.25, 9.75, 12.25],
+            [9, 8, 9, 2],
+        );
+    }
+
+    #[test]
+    fn reflect() {
+        assert_extend(
+            crate::peniko::Extend::Reflect,
+            10.0,
+            [-1.25, 0.25, 9.75, 12.25],
+            [1, 0, 9, 7],
+        );
+    }
+
+    #[test]
+    fn large_image() {
+        assert_extend(
+            crate::peniko::Extend::Repeat,
+            4096.0,
+            [-4097.25, 4096.25, 12_345.75, 1_000_000.75],
+            [4094, 0, 57, 576],
+        );
+        assert_extend(
+            crate::peniko::Extend::Reflect,
+            4096.0,
+            [-4097.25, 4096.25, 12_345.75, 1_000_000.75],
+            [4094, 4095, 4038, 576],
+        );
+    }
+
+    #[test]
+    fn large_coordinates_preserve_texel() {
+        assert_extend(
+            crate::peniko::Extend::Repeat,
+            2.0,
+            [16_777_215.0, -16_777_215.0, 16_777_215.0, -16_777_215.0],
+            [1; 4],
+        );
+        assert_extend(
+            crate::peniko::Extend::Reflect,
+            3.0,
+            [16_777_215.0, -16_777_215.0, 16_777_215.0, -16_777_215.0],
+            [2; 4],
+        );
+    }
+}

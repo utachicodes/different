@@ -1,0 +1,426 @@
+diff -ruN a/Cargo.toml b/Cargo.toml
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -55,7 +55,6 @@
+ wgpu-profiler = ["dep:wgpu-profiler"]
+ wgpu_default = [
+     "wgpu",
+-    "wgpu/default",
+ ]
+
+ [lib]
+@@ -103,11 +102,10 @@
+ optional = true
+
+ [dependencies.wgpu]
+-version = "30.0.0"
+-features = [
+-    "std",
+-    "wgsl",
+-]
++package = "rune-gpu"
++git = "https://github.com/anomalyco/rune"
++rev = "c9a780a851217699f86df478caa093a58716017d"
++features = ["metal-backend"]
+ optional = true
+ default-features = false
+
+diff -ruN a/Cargo.toml.orig b/Cargo.toml.orig
+--- a/Cargo.toml.orig
++++ b/Cargo.toml.orig
+@@ -1,60 +0,0 @@
+-[package]
+-name = "vello"
+-version.workspace = true
+-description = "A GPU compute-centric 2D renderer."
+-categories = ["rendering", "graphics"]
+-keywords = ["2d", "vector-graphics"]
+-edition.workspace = true
+-rust-version.workspace = true
+-license.workspace = true
+-repository.workspace = true
+-
+-[package.metadata.docs.rs]
+-all-features = true
+-# There are no platform specific docs.
+-default-target = "x86_64-unknown-linux-gnu"
+-targets = []
+-
+-[features]
+-default = ["wgpu", "wgpu_default"]
+-# Enables GPU memory usage estimation. This performs additional computations
+-# in order to estimate the minimum required allocations for buffers backing
+-# bump-allocated GPU memory.
+-# TODO: Turn this into a runtime option used at resolve time and remove the feature.
+-bump_estimate = ["vello_encoding/bump_estimate"]
+-wgpu = ["dep:wgpu", "dep:vello_shaders", "dep:futures-intrusive"]
+-# Enable wgpu with its default features. If you need to customise the set of enabled wgpu features,
+-# please disable this crate's default features, enable its "wgpu" feature, then depend on wgpu directly
+-# with the features which you need enabled.
+-wgpu_default = ["wgpu", "wgpu/default"]
+-
+-# Development only features
+-
+-# Enables debug features when using the "async" pipeline.
+-# This is only intended for development of Vello itself.
+-debug_layers = []
+-# Enables an embedded wgpu-profiler profiler.
+-# This is only intended for development of Vello itself.
+-wgpu-profiler = ["dep:wgpu-profiler"]
+-# Enables hot reloading of Vello shaders.
+-# This is only intended for development of Vello itself.
+-# In practise, this won't compile outside of the Vello repository.
+-hot_reload = ["vello_shaders/compile"]
+-
+-[lints]
+-workspace = true
+-
+-[dependencies]
+-vello_encoding = { workspace = true }
+-vello_shaders = { workspace = true, optional = true }
+-bytemuck = { workspace = true }
+-skrifa = { workspace = true, features = ["std"] }
+-peniko = { workspace = true, default-features = true }
+-wgpu = { workspace = true, default-features = false, optional = true }
+-log = { workspace = true }
+-static_assertions = { workspace = true }
+-futures-intrusive = { workspace = true, optional = true }
+-wgpu-profiler = { workspace = true, optional = true }
+-thiserror = { workspace = true }
+-# TODO: Add feature for built-in bitmap emoji support?
+-png = { workspace = true }
+diff -ruN a/src/lib.rs b/src/lib.rs
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -114,8 +114,7 @@
+ mod scene;
+ mod shaders;
+
+-#[cfg(feature = "wgpu")]
+-pub mod util;
++// Rune owns the surface and device; its GPU facade has no standalone surface helpers.
+ #[cfg(feature = "wgpu")]
+ mod wgpu_engine;
+
+@@ -145,7 +144,7 @@
+ pub use wgpu;
+ 
+ pub use scene::{DrawGlyphs, Scene};
+-pub use vello_encoding::{FontEmbolden, Glyph, NormalizedCoord};
++pub use vello_encoding::{BumpAllocators, FontEmbolden, Glyph, NormalizedCoord};
+ 
+ use low_level::ShaderId;
+ #[cfg(feature = "wgpu")]
+@@ -155,7 +154,7 @@
+ #[cfg(feature = "wgpu")]
+ use debug::DebugLayers;
+ #[cfg(feature = "wgpu")]
+-use vello_encoding::{BumpAllocators, Resolver};
++use vello_encoding::Resolver;
+ #[cfg(feature = "wgpu")]
+ use wgpu_engine::{ExternalResource, WgpuEngine};
+ 
+@@ -334,6 +333,8 @@
+     resolver: Resolver,
+     image_atlas: Option<recording::ImageProxy>,
+     shaders: FullShaders,
++    /// The bump buffer download of the last sized render, and whether it is mapped.
++    pending_bump: Option<(wgpu::Buffer, std::sync::Arc<AtomicBool>)>,
+     #[cfg(feature = "debug_layers")]
+     debug: debug::DebugRenderer,
+     #[cfg(feature = "wgpu-profiler")]
+@@ -450,6 +451,7 @@
+             resolver: Resolver::new(),
+             image_atlas: None,
+             shaders,
++            pending_bump: None,
+             #[cfg(feature = "debug_layers")]
+             debug,
+             #[cfg(feature = "wgpu-profiler")]
+@@ -516,6 +518,85 @@
+         Ok(())
+     }
+
++    /// Like [`Self::render_to_texture`], with the dynamic GPU buffers sized by `sizes` (lines,
++    /// binning, tile, seg_counts, segments, ptcl, blend; a zero keeps the hand-picked default), and the
++    /// GPU's actual use of them read back for [`Self::bump_usage`]. A render that ran out of
++    /// room reports `failed != 0` there and its output is incomplete. (Our patch.)
++    pub fn render_to_texture_sized(
++        &mut self,
++        device: &Device,
++        queue: &Queue,
++        scene: &Scene,
++        texture: &TextureView,
++        params: &RenderParams,
++        sizes: &BumpAllocators,
++    ) -> Result<()> {
++        let mut render = Render::new();
++        render.bump_sizes = Some(*sizes);
++        let mut recording = render.render_encoding_coarse(
++            scene.encoding(),
++            &mut self.resolver,
++            &self.shaders,
++            &mut self.image_atlas,
++            params,
++            true,
++        );
++        let target = render.out_image();
++        let bump_buf = render.bump_buf();
++        render.record_fine(&self.shaders, &mut recording);
++        let external_resources = [ExternalResource::Image(target, texture)];
++        self.engine.run_recording(
++            device,
++            queue,
++            &recording,
++            &external_resources,
++            "render_to_texture_sized",
++            #[cfg(feature = "wgpu-profiler")]
++            &mut self.profiler,
++        )?;
++        if let Some(buf) = self.engine.take_download(bump_buf) {
++            let done = std::sync::Arc::new(AtomicBool::new(false));
++            let flag = done.clone();
++            buf.slice(..).map_async(wgpu::MapMode::Read, move |r| {
++                if r.is_ok() {
++                    flag.store(true, std::sync::atomic::Ordering::Release);
++                }
++            });
++            self.pending_bump = Some((buf, done));
++        }
++        Ok(())
++    }
++
++    /// Release the GPU buffers kept between frames for reuse (work buffers of every size used
++    /// so far); the next render allocates what it needs. (Our patch.)
++    pub fn free_pooled_buffers(&mut self) {
++        self.engine.free_pool();
++    }
++
++    /// Drop any unread bump-usage readback from a superseded frame so it cannot be attributed to
++    /// a later, unrelated frame. (Our patch.)
++    pub fn discard_pending_bump(&mut self) {
++        self.pending_bump = None;
++    }
++
++    /// The buffer use the GPU reported for the last [`Self::render_to_texture_sized`], once
++    /// it has arrived (`wait`: block at most that long for it). `None` while it hasn't.
++    pub fn bump_usage(&mut self, device: &Device, wait: Option<std::time::Duration>) -> Option<BumpAllocators> {
++        let (buf, done) = self.pending_bump.as_ref()?;
++        let poll = match wait {
++            Some(timeout) => wgpu::PollType::Wait { submission_index: None, timeout: Some(timeout) },
++            None => wgpu::PollType::Poll,
++        };
++        let _ = device.poll(poll);
++        if !done.load(std::sync::atomic::Ordering::Acquire) {
++            return None;
++        }
++        let bump = bytemuck::pod_read_unaligned(&buf.slice(..).get_mapped_range().unwrap()[..size_of::<BumpAllocators>()]);
++        buf.unmap();
++        self.pending_bump = None;
++        Some(bump)
++    }
++
+     /// Overwrite `image` with `texture`.
+     ///
+     /// Most users should prefer [`register_texture`](Self::register_texture), which
+@@ -538,8 +619,8 @@
+     pub fn override_image(
+         &mut self,
+         image: &ImageData,
+-        texture: Option<wgpu::TexelCopyTextureInfoBase<wgpu::Texture>>,
+-    ) -> Option<wgpu::TexelCopyTextureInfoBase<wgpu::Texture>> {
++        texture: Option<wgpu::TexelCopyTextureInfo<wgpu::Texture>>,
++    ) -> Option<wgpu::TexelCopyTextureInfo<wgpu::Texture>> {
+         self.resolver.mark_image_dirty(image);
+         match texture {
+             Some(texture) => self.engine.image_overrides.insert(image.data.id(), texture),
+@@ -586,7 +667,7 @@
+         };
+
+         // For this utility API, we take the full texture and use the base layer and mip level
+-        let texture_base = wgpu::TexelCopyTextureInfoBase {
++        let texture_base = wgpu::TexelCopyTextureInfo {
+             texture,
+             mip_level: 0,
+             origin: wgpu::Origin3d::ZERO,
+diff -ruN a/src/render.rs b/src/render.rs
+--- a/src/render.rs
++++ b/src/render.rs
+@@ -21,6 +21,9 @@
+ 
+ /// State for a render in progress.
+ pub struct Render {
++    /// Sizes for the dynamic (bump-allocated) buffers instead of the hand-picked defaults;
++    /// zero fields keep the default. (Our patch.)
++    pub bump_sizes: Option<vello_encoding::BumpAllocators>,
+     fine_wg_count: Option<WorkgroupSize>,
+     fine_resources: Option<FineResources>,
+     mask_buf: Option<ResourceProxy>,
+@@ -120,6 +123,7 @@
+ impl Render {
+     pub fn new() -> Self {
+         Self {
++            bump_sizes: None,
+             fine_wg_count: None,
+             fine_resources: None,
+             mask_buf: None,
+@@ -141,7 +145,6 @@
+         params: &RenderParams,
+         robust: bool,
+     ) -> Recording {
+-        use vello_encoding::RenderConfig;
+         let mut recording = Recording::default();
+         let mut packed = vec![];
+ 
+@@ -157,8 +160,12 @@
+                 data,
+             ))
+         };
+-        let atlas_width = images.width.max(1);
+-        let atlas_height = images.height.max(1);
++        // For solid paths alone the resolver reports 0x0 but keeps its image cache.
++        // Keep the texture too, or it will skip the uploads when those images return.
++        let (atlas_width, atlas_height) = match persistent_image_atlas {
++            Some(proxy) if images.width == 0 && images.height == 0 => (proxy.width, proxy.height),
++            _ => (images.width.max(1), images.height.max(1)),
++        };
+         let (image_atlas, atlas_proxy_action) = match persistent_image_atlas {
+             Some(proxy) if proxy.width == atlas_width && proxy.height == atlas_height => {
+                 (*proxy, AtlasProxyAction::Reused)
+@@ -201,8 +208,35 @@
+         for image in images.images {
+             recording.write_image(image_atlas, image.1, image.2, image.0.clone());
+         }
+-        let cpu_config =
+-            RenderConfig::new(&layout, params.width, params.height, &params.base_color);
++        let binning = self.bump_sizes.map_or(0, |b| b.binning);
++        let mut cpu_config = render_config(&layout, params, binning);
++        if let Some(b) = &self.bump_sizes {
++            let (sizes, gpu) = (&mut cpu_config.buffer_sizes, &mut cpu_config.gpu);
++            if b.lines > 0 {
++                sizes.lines = vello_encoding::BufferSize::new(b.lines);
++                gpu.lines_size = b.lines;
++            }
++            if b.tile > 0 {
++                sizes.tiles = vello_encoding::BufferSize::new(b.tile);
++                gpu.tiles_size = b.tile;
++            }
++            if b.seg_counts > 0 {
++                sizes.seg_counts = vello_encoding::BufferSize::new(b.seg_counts);
++                gpu.seg_counts_size = b.seg_counts;
++            }
++            if b.segments > 0 {
++                sizes.segments = vello_encoding::BufferSize::new(b.segments);
++                gpu.segments_size = b.segments;
++            }
++            if b.ptcl > 0 {
++                sizes.ptcl = vello_encoding::BufferSize::new(b.ptcl);
++                gpu.ptcl_size = b.ptcl;
++            }
++            if b.blend > 0 {
++                sizes.blend_spill = vello_encoding::BufferSize::new(b.blend);
++                gpu.blend_size = b.blend;
++            }
++        }
+         // HACK: The coarse workgroup counts is the number of active bins.
+         if (cpu_config.workgroup_counts.coarse.0
+             * cpu_config.workgroup_counts.coarse.1
+@@ -651,3 +685,49 @@
+         self.captured_buffers.take()
+     }
+ }
++
++/// `RenderConfig::new` but for the binning room. vello_encoding gives `bin_data` a fixed 2^18
++/// words and the binning what the draw objects' info (`bin_data_start` words) leaves of them, which
++/// underflows once the info passes 2^18: the SF map with outline glyphs, a panic in debug builds
++/// (in release the wrapped size was replaced by `bump_sizes`, so nothing drew wrong). Here the room
++/// comes after the info: `binning` words (the bump size), else what vello would leave, at least
++/// 2^16. (Our patch.)
++fn render_config(
++    layout: &vello_encoding::Layout,
++    params: &RenderParams,
++    binning: u32,
++) -> vello_encoding::RenderConfig {
++    use vello_encoding::{BufferSize, BufferSizes, ConfigUniform, RenderConfig, WorkgroupCounts};
++    // vello_encoding's TILE_WIDTH and TILE_HEIGHT (private there).
++    const TILE: u32 = 16;
++    let width_in_tiles = params.width.div_ceil(TILE);
++    let height_in_tiles = params.height.div_ceil(TILE);
++    let workgroup_counts =
++        WorkgroupCounts::new(layout, width_in_tiles, height_in_tiles, layout.path_tags_size());
++    let mut buffer_sizes = BufferSizes::new(layout, &workgroup_counts);
++    let binning = if binning > 0 {
++        binning
++    } else {
++        (1_u32 << 18).saturating_sub(layout.bin_data_start).max(1 << 16)
++    };
++    buffer_sizes.bin_data = BufferSize::new(layout.bin_data_start + binning);
++    RenderConfig {
++        gpu: ConfigUniform {
++            width_in_tiles,
++            height_in_tiles,
++            target_width: params.width,
++            target_height: params.height,
++            base_color: params.base_color.premultiply().to_rgba8().to_u32(),
++            lines_size: buffer_sizes.lines.len(),
++            binning_size: binning,
++            tiles_size: buffer_sizes.tiles.len(),
++            seg_counts_size: buffer_sizes.seg_counts.len(),
++            segments_size: buffer_sizes.segments.len(),
++            blend_size: buffer_sizes.blend_spill.len(),
++            ptcl_size: buffer_sizes.ptcl.len(),
++            layout: *layout,
++        },
++        workgroup_counts,
++        buffer_sizes,
++    }
++}
+diff -ruN a/src/wgpu_engine.rs b/src/wgpu_engine.rs
+--- a/src/wgpu_engine.rs
++++ b/src/wgpu_engine.rs
+@@ -39,7 +39,7 @@
+     /// Overrides from a specific `Image::data`'s [`id`](peniko::Blob::id) to a wgpu `Texture`.
+     ///
+     /// The `Texture` should have the same size as the `Image`.
+-    pub(crate) image_overrides: HashMap<u64, wgpu::TexelCopyTextureInfoBase<Texture>>,
++    pub(crate) image_overrides: HashMap<u64, wgpu::TexelCopyTextureInfo<Texture>>,
+     pipeline_cache: Option<PipelineCache>,
+ }
+
+@@ -780,6 +780,15 @@
+         self.downloads.get(&buf.id)
+     }
+ 
++    /// Drop the buffers kept for reuse. (Our patch.)
++    pub fn free_pool(&mut self) {
++        self.pool.bufs.clear();
++    }
++
++    pub fn take_download(&mut self, buf: BufferProxy) -> Option<Buffer> {
++        self.downloads.remove(&buf.id)
++    }
++
+     pub fn free_download(&mut self, buf: BufferProxy) {
+         self.downloads.remove(&buf.id);
+     }
+@@ -843,16 +852,10 @@
+         entries: Vec<wgpu::BindGroupLayoutEntry>,
+         cache: Option<&PipelineCache>,
+     ) -> WgpuShader {
+-        // SAFETY: We only call this with trusted shaders (written by Vello developers)
+-        let shader_module = unsafe {
+-            device.create_shader_module_trusted(
+-                wgpu::ShaderModuleDescriptor {
+-                    label: Some(label),
+-                    source: wgpu::ShaderSource::Wgsl(wgsl),
+-                },
+-                wgpu::ShaderRuntimeChecks::unchecked(),
+-            )
+-        };
++        let shader_module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
++            label: Some(label),
++            source: wgpu::ShaderSource::Wgsl(wgsl),
++        });
+         let bind_group_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+             label: None,
+             entries: &entries,

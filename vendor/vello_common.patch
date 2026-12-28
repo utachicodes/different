@@ -1,0 +1,2784 @@
+diff -ruN a/src/clip.rs b/src/clip.rs
+--- a/src/clip.rs
++++ b/src/clip.rs
+@@ -79,6 +79,19 @@
+         self.clip_stack.clear();
+         self.storage.clear();
+         self.temp_storage.clear();
++        // Patched: bound retained clip-strip capacities across pooled frames.
++        if self.storage.strips.capacity() > 16_384 {
++            self.storage.strips.shrink_to(16_384);
++        }
++        if self.storage.alphas.capacity() > 262_144 {
++            self.storage.alphas.shrink_to(262_144);
++        }
++        if self.temp_storage.strips.capacity() > 16_384 {
++            self.temp_storage.strips.shrink_to(16_384);
++        }
++        if self.temp_storage.alphas.capacity() > 262_144 {
++            self.temp_storage.alphas.shrink_to(262_144);
++        }
+     }
+ 
+     /// Get the data of the current clip path.
+diff -ruN a/src/flatten.rs b/src/flatten.rs
+--- a/src/flatten.rs
++++ b/src/flatten.rs
+@@ -5,10 +5,15 @@
+ 
+ use crate::flatten_simd::{Callback, LinePathEl};
+ use crate::geometry::RectU16;
+-use crate::kurbo::{self, Affine, PathEl, Stroke, StrokeCtx, StrokeOpts};
++#[cfg(not(feature = "std"))]
++use crate::kurbo::common::FloatFuncs as _;
++use crate::kurbo::{
++    self, Affine, BezPath, Cap, Join, PathEl, Point as KurboPoint, Stroke, StrokeCtx, StrokeOpts,
++};
+ use alloc::vec::Vec;
+ use fearless_simd::{Level, Simd, dispatch};
+ use log::warn;
++use smallvec::SmallVec;
+ 
+ pub use crate::flatten_simd::FlattenCtx;
+ 
+@@ -228,25 +233,129 @@
+     stroke_ctx: &mut StrokeCtx,
+     cull_bbox: RectU16,
+ ) {
+-    // TODO: Temporary hack to ensure that strokes are scaled properly by the transform.
+-    let tolerance = TOL
+-        / affine.as_coeffs()[0]
+-            .abs()
+-            .max(affine.as_coeffs()[3].abs())
+-            .max(1.);
+-
+-    expand_stroke(path, style, tolerance, stroke_ctx);
+-    fill(
+-        level,
+-        stroke_ctx.output(),
+-        affine,
+-        line_buf,
+-        flatten_ctx,
+-        cull_bbox,
+-    );
++    let elements: SmallVec<[PathEl; 8]> = path.into_iter().collect();
++    if !stroke_width_is_valid(style) {
++        line_buf.clear();
++        return;
++    }
++    let (tolerance, force_union) = stroke_expansion_params(&elements, style, affine);
++    if force_union || stroke_needs_union(&elements, style) {
++        let expanded = expand_stroke_union(elements.into_iter(), style, tolerance);
++        fill(level, &expanded, affine, line_buf, flatten_ctx, cull_bbox);
++    } else {
++        expand_stroke(elements.into_iter(), style, tolerance, stroke_ctx);
++        fill(
++            level,
++            stroke_ctx.output(),
++            affine,
++            line_buf,
++            flatten_ctx,
++            cull_bbox,
++        );
++    }
++}
++
++/// Expand a stroked path into a filled path.
++///
++/// The returned path is suitable for filling with the nonzero winding rule. Its
++/// primitives all have positive orientation, so overlapping stroke regions
++/// merge instead of cancelling when half the line width is large relative to a
++/// subpath's geometry. Invalid or non-positive widths produce an empty path.
++pub fn expand_stroke_path(
++    path: impl IntoIterator<Item = PathEl>,
++    style: &Stroke,
++    tolerance: f64,
++) -> BezPath {
++    let elements: SmallVec<[PathEl; 8]> = path.into_iter().collect();
++    if !stroke_width_is_valid(style) {
++        return BezPath::new();
++    }
++    if stroke_needs_union(&elements, style) {
++        expand_stroke_union(elements.into_iter(), style, tolerance)
++    } else {
++        kurbo::stroke(elements, style, &StrokeOpts::default(), tolerance)
++    }
++}
++
++/// Expand a stroked path slice into a filled path.
++///
++/// This is equivalent to calling [`expand_stroke_path`] with the slice
++/// elements and is suitable for filling with the nonzero winding rule.
++pub fn stroke_outline(path: &[PathEl], style: &Stroke, tolerance: f64) -> BezPath {
++    expand_stroke_path(path.iter().copied(), style, tolerance)
++}
++
++/// Return the `(tolerance, force_union)` expansion parameters that [`stroke`]
++/// uses for `path` under `style` and `affine`, so callers that cache or
++/// pre-expand stroke outlines produce the exact same geometry.
++pub fn stroke_expansion_params(path: &[PathEl], style: &Stroke, affine: Affine) -> (f64, bool) {
++    // Scale the tolerance by the largest column norm of the transform so that
++    // rotations and skews do not under- or over-estimate the device-space error.
++    let [a, b, c, d, _, _] = affine.as_coeffs();
++    let col0 = a.hypot(b);
++    let col1 = c.hypot(d);
++    let max_scale = col0.max(col1);
++    let min_scale = col0.min(col1);
++    // When a curved stroke is thinner than 4 * TOL (1 px) in device space,
++    // expanding into separate left/right offset Beziers and flattening each
++    // contour independently at device-space TOL lets the two edges pinch or
++    // cross, cancelling signed winding and dropping most of the stroke's ink.
++    // Flatten the centerline first so each segment's two edges are parallel
++    // straight lines separated by the exact stroke width.
++    let thin_curved = style.width * min_scale < 4.0 * TOL
++        && max_scale.is_finite()
++        && max_scale > 0.0
++        && path
++            .iter()
++            .any(|el| matches!(el, PathEl::QuadTo(..) | PathEl::CurveTo(..)));
++    if thin_curved {
++        // 0.1 device pixels preserves the arc length of tight subpixel curves
++        // without over-subdividing large user-space paths scaled far down.
++        ((0.1 / max_scale).max(f64::MIN_POSITIVE), true)
++    } else {
++        (TOL / max_scale.max(1.0), false)
++    }
++}
++
++/// Expand a stroked path slice using `(tolerance, force_union)` from
++/// [`stroke_expansion_params`], matching [`stroke`] identically.
++pub fn stroke_outline_with(
++    path: &[PathEl],
++    style: &Stroke,
++    tolerance: f64,
++    force_union: bool,
++) -> BezPath {
++    if !stroke_width_is_valid(style) {
++        return BezPath::new();
++    }
++    stroke_outline_exact(path, style, tolerance, force_union || stroke_needs_union(path, style))
++}
++
++/// Patched: expand a stroked path slice using the caller's exact `use_union` choice without
++/// re-probing `stroke_needs_union`, so a trimmed tile subpath keeps the full path's expansion
++/// mode even when the trimmed run alone would have switched to union expansion.
++pub fn stroke_outline_exact(
++    path: &[PathEl],
++    style: &Stroke,
++    tolerance: f64,
++    use_union: bool,
++) -> BezPath {
++    if !stroke_width_is_valid(style) {
++        return BezPath::new();
++    }
++    if use_union {
++        expand_stroke_union(path.iter().copied(), style, tolerance)
++    } else {
++        kurbo::stroke(path.iter().copied(), style, &StrokeOpts::default(), tolerance)
++    }
+ }
+ 
+-/// Expand a stroked path to a filled path.
++/// Expand a stroked path to a filled path in a reusable context.
++///
++/// This writes the offset-contour expansion produced by `kurbo::stroke_with`
++/// into `stroke_ctx`. Callers that need the positive-union expansion used by
++/// [`stroke`] and [`expand_stroke_path`] must use [`expand_stroke_path`],
++/// because the expanded path is owned and cannot be stored in a `StrokeCtx`.
+ pub fn expand_stroke(
+     path: impl IntoIterator<Item = PathEl>,
+     style: &Stroke,
+@@ -256,6 +365,980 @@
+     kurbo::stroke_with(path, style, &StrokeOpts::default(), tolerance, stroke_ctx);
+ }
+ 
++const MAX_ARC_STEPS: usize = 64;
++const MAX_CURVE_DEPTH: u32 = 12;
++const MAX_FLATTEN_SEGMENTS: usize = 1 << 18;
++
++fn stroke_width_is_valid(style: &Stroke) -> bool {
++    style.width.is_finite() && style.width > 0.0
++}
++
++fn point_is_finite(p: KurboPoint) -> bool {
++    p.x.is_finite() && p.y.is_finite()
++}
++
++fn same_point(a: KurboPoint, b: KurboPoint) -> bool {
++    a.x == b.x && a.y == b.y
++}
++
++fn points_span(points: &[KurboPoint]) -> f64 {
++    let mut min_x = points[0].x;
++    let mut max_x = min_x;
++    let mut min_y = points[0].y;
++    let mut max_y = min_y;
++    for &p in &points[1..] {
++        if p.x < min_x {
++            min_x = p.x;
++        }
++        if p.x > max_x {
++            max_x = p.x;
++        }
++        if p.y < min_y {
++            min_y = p.y;
++        }
++        if p.y > max_y {
++            max_y = p.y;
++        }
++    }
++    (max_x - min_x).max(max_y - min_y)
++}
++
++fn midpoint(a: KurboPoint, b: KurboPoint) -> KurboPoint {
++    KurboPoint::new(a.x * 0.5 + b.x * 0.5, a.y * 0.5 + b.y * 0.5)
++}
++
++fn unit_tangent(a: KurboPoint, b: KurboPoint) -> Option<(f64, f64)> {
++    let dx = b.x - a.x;
++    let dy = b.y - a.y;
++    let len = dx.hypot(dy);
++    if len > 0.0 && len.is_finite() {
++        Some((dx / len, dy / len))
++    } else {
++        None
++    }
++}
++
++#[derive(Clone, Copy)]
++struct EdgeVec {
++    dx: f64,
++    dy: f64,
++    len: f64,
++}
++
++struct SubpathProbe {
++    start: KurboPoint,
++    current: KurboPoint,
++    min_x: f64,
++    min_y: f64,
++    max_x: f64,
++    max_y: f64,
++    first_edge: Option<EdgeVec>,
++    prev_edge: Option<EdgeVec>,
++    perimeter: f64,
++    area2: f64,
++    prev_rel_x: f64,
++    prev_rel_y: f64,
++    closed: bool,
++    valid: bool,
++    short_sharp: bool,
++    tiny_element: bool,
++}
++
++impl SubpathProbe {
++    fn new(start: KurboPoint) -> Self {
++        Self {
++            start,
++            current: start,
++            min_x: start.x,
++            min_y: start.y,
++            max_x: start.x,
++            max_y: start.y,
++            first_edge: None,
++            prev_edge: None,
++            perimeter: 0.0,
++            area2: 0.0,
++            prev_rel_x: 0.0,
++            prev_rel_y: 0.0,
++            closed: false,
++            valid: point_is_finite(start),
++            short_sharp: false,
++            tiny_element: false,
++        }
++    }
++
++    fn include(&mut self, p: KurboPoint) {
++        if p.x < self.min_x {
++            self.min_x = p.x;
++        }
++        if p.y < self.min_y {
++            self.min_y = p.y;
++        }
++        if p.x > self.max_x {
++            self.max_x = p.x;
++        }
++        if p.y > self.max_y {
++            self.max_y = p.y;
++        }
++    }
++
++    fn sharp_pair(a: EdgeVec, b: EdgeVec, width: f64) -> bool {
++        a.len < width && b.len < width && a.dx * b.dx + a.dy * b.dy <= 0.5 * a.len * b.len
++    }
++
++    fn note_edge(&mut self, dx: f64, dy: f64, width: f64) {
++        let len = dx.hypot(dy);
++        if !len.is_finite() || len <= 0.0 {
++            return;
++        }
++        let edge = EdgeVec { dx, dy, len };
++        if let Some(prev) = self.prev_edge {
++            self.short_sharp |= Self::sharp_pair(prev, edge, width);
++        } else {
++            self.first_edge = Some(edge);
++        }
++        self.prev_edge = Some(edge);
++    }
++
++    fn advance_to(&mut self, p: KurboPoint, perimeter_add: f64) {
++        let rel_x = p.x - self.start.x;
++        let rel_y = p.y - self.start.y;
++        self.area2 += self.prev_rel_x * rel_y - rel_x * self.prev_rel_y;
++        self.perimeter += perimeter_add;
++        self.prev_rel_x = rel_x;
++        self.prev_rel_y = rel_y;
++        self.current = p;
++        self.include(p);
++    }
++
++    fn add_line(&mut self, p: KurboPoint, width: f64) {
++        if !self.valid {
++            return;
++        }
++        if !point_is_finite(p) {
++            self.valid = false;
++            return;
++        }
++        self.include(p);
++        let dx = p.x - self.current.x;
++        let dy = p.y - self.current.y;
++        let len = dx.hypot(dy);
++        if len > 0.0 && len.is_finite() {
++            if len < width {
++                self.tiny_element = true;
++            }
++            self.note_edge(dx, dy, width);
++            self.advance_to(p, len);
++        } else {
++            self.current = p;
++        }
++    }
++
++    fn add_quad(&mut self, p1: KurboPoint, p2: KurboPoint, width: f64) {
++        if !self.valid {
++            return;
++        }
++        if !point_is_finite(p1) || !point_is_finite(p2) {
++            self.valid = false;
++            return;
++        }
++        self.include(p1);
++        self.include(p2);
++        let p0 = self.current;
++        if same_point(p1, p0) && same_point(p2, p0) {
++            self.current = p2;
++            return;
++        }
++        if points_span(&[p0, p1, p2]) < width && (p2.x - p0.x).hypot(p2.y - p0.y) < width {
++            self.tiny_element = true;
++        }
++        let mut dx = p2.x - p0.x;
++        let mut dy = p2.y - p0.y;
++        if dx == 0.0 && dy == 0.0 {
++            dx = p1.x - p0.x;
++            dy = p1.y - p0.y;
++        }
++        if dx != 0.0 || dy != 0.0 {
++            self.note_edge(dx, dy, width);
++        }
++        let perimeter = (p1.x - p0.x).hypot(p1.y - p0.y) + (p2.x - p1.x).hypot(p2.y - p1.y);
++        self.advance_to(p2, perimeter);
++    }
++
++    fn add_cubic(&mut self, p1: KurboPoint, p2: KurboPoint, p3: KurboPoint, width: f64) {
++        if !self.valid {
++            return;
++        }
++        if !point_is_finite(p1) || !point_is_finite(p2) || !point_is_finite(p3) {
++            self.valid = false;
++            return;
++        }
++        self.include(p1);
++        self.include(p2);
++        self.include(p3);
++        let p0 = self.current;
++        if same_point(p1, p0) && same_point(p2, p0) && same_point(p3, p0) {
++            self.current = p3;
++            return;
++        }
++        if points_span(&[p0, p1, p2, p3]) < width && (p3.x - p0.x).hypot(p3.y - p0.y) < width {
++            self.tiny_element = true;
++        }
++        let mut dx = p3.x - p0.x;
++        let mut dy = p3.y - p0.y;
++        if dx == 0.0 && dy == 0.0 {
++            dx = p1.x - p0.x;
++            dy = p1.y - p0.y;
++            if dx == 0.0 && dy == 0.0 {
++                dx = p2.x - p0.x;
++                dy = p2.y - p0.y;
++            }
++        }
++        if dx != 0.0 || dy != 0.0 {
++            self.note_edge(dx, dy, width);
++        }
++        let perimeter = (p1.x - p0.x).hypot(p1.y - p0.y)
++            + (p2.x - p1.x).hypot(p2.y - p1.y)
++            + (p3.x - p2.x).hypot(p3.y - p2.y);
++        self.advance_to(p3, perimeter);
++    }
++
++    fn finish(&mut self, width: f64) -> bool {
++        if !self.valid {
++            return false;
++        }
++        if self.closed {
++            let dx = self.start.x - self.current.x;
++            let dy = self.start.y - self.current.y;
++            let len = dx.hypot(dy);
++            if len > 0.0 && len.is_finite() {
++                self.note_edge(dx, dy, width);
++                let start = self.start;
++                self.advance_to(start, len);
++            }
++            if let (Some(prev), Some(first)) = (self.prev_edge, self.first_edge)
++                && Self::sharp_pair(prev, first, width)
++            {
++                self.short_sharp = true;
++            }
++        }
++        if self.short_sharp || (self.closed && self.tiny_element) {
++            return true;
++        }
++        if self.closed
++            && self.perimeter > 0.0
++            && self.perimeter.is_finite()
++            && self.area2.is_finite()
++            && width * self.perimeter >= self.area2.abs()
++        {
++            return true;
++        }
++        let min_dim = (self.max_x - self.min_x).min(self.max_y - self.min_y);
++        if min_dim > 0.0 && min_dim.is_finite() {
++            if width * 2.0 >= min_dim {
++                return true;
++            }
++            if self.closed && width * 4.0 >= min_dim {
++                return true;
++            }
++        }
++        false
++    }
++}
++
++/// Patched: whether `elements` contains a short/sharp corner or tight closed loop that selects
++/// `expand_stroke_union` in [`stroke`], exposed so callers trimming off-tile segments can keep
++/// the same expansion mode as the full path (avoiding AA drift across tile boundaries).
++pub fn stroke_needs_union(elements: &[PathEl], style: &Stroke) -> bool {
++    let width = style.width;
++    let mut active: Option<SubpathProbe> = None;
++    let mut pending_start: Option<KurboPoint> = None;
++    for &el in elements {
++        if !matches!(el, PathEl::MoveTo(_) | PathEl::ClosePath) && active.is_none() {
++            if let Some(start) = pending_start.take() {
++                active = Some(SubpathProbe::new(start));
++            } else {
++                continue;
++            }
++        }
++        match el {
++            PathEl::MoveTo(p) => {
++                if let Some(probe) = active.as_mut()
++                    && probe.finish(width)
++                {
++                    return true;
++                }
++                active = Some(SubpathProbe::new(p));
++                pending_start = None;
++            }
++            PathEl::LineTo(p) => {
++                if let Some(probe) = active.as_mut() {
++                    probe.add_line(p, width);
++                }
++            }
++            PathEl::QuadTo(p1, p2) => {
++                if let Some(probe) = active.as_mut() {
++                    probe.add_quad(p1, p2, width);
++                }
++            }
++            PathEl::CurveTo(p1, p2, p3) => {
++                if let Some(probe) = active.as_mut() {
++                    probe.add_cubic(p1, p2, p3, width);
++                }
++            }
++            PathEl::ClosePath => {
++                if let Some(mut probe) = active.take() {
++                    probe.closed = true;
++                    let start = probe.start;
++                    if probe.finish(width) {
++                        return true;
++                    }
++                    pending_start = Some(start);
++                }
++            }
++        }
++        if active.as_ref().is_some_and(|probe| probe.short_sharp) {
++            return true;
++        }
++        if active.as_ref().is_some_and(|probe| !probe.valid) {
++            active = None;
++        }
++    }
++    active.as_mut().is_some_and(|probe| probe.finish(width))
++}
++
++struct StrokeExpander<'a> {
++    style: &'a Stroke,
++    half_width: f64,
++    tolerance: f64,
++    out: BezPath,
++    scratch: Vec<KurboPoint>,
++    flatten_budget: usize,
++}
++
++struct SubpathBuilder {
++    points: Vec<KurboPoint>,
++    interior: Vec<bool>,
++    start: KurboPoint,
++    current: KurboPoint,
++    valid: bool,
++    closed: bool,
++    has_segment: bool,
++}
++
++impl SubpathBuilder {
++    fn new(start: KurboPoint) -> Self {
++        let mut points = Vec::new();
++        points.push(start);
++        let mut interior = Vec::new();
++        interior.push(false);
++        Self {
++            points,
++            interior,
++            start,
++            current: start,
++            valid: point_is_finite(start),
++            closed: false,
++            has_segment: false,
++        }
++    }
++
++    fn push_point(&mut self, p: KurboPoint, interior_vertex: bool) {
++        if !self.valid {
++            return;
++        }
++        if !point_is_finite(p) {
++            self.valid = false;
++            return;
++        }
++        if self.points.last().is_some_and(|last| same_point(*last, p)) {
++            if !interior_vertex && let Some(flag) = self.interior.last_mut() {
++                *flag = false;
++            }
++            self.current = p;
++            return;
++        }
++        self.points.push(p);
++        self.interior.push(interior_vertex);
++        self.current = p;
++    }
++
++    fn add_line(&mut self, p: KurboPoint) {
++        if !self.valid {
++            return;
++        }
++        if !point_is_finite(p) {
++            self.valid = false;
++            return;
++        }
++        self.has_segment = true;
++        if same_point(self.current, p) {
++            return;
++        }
++        self.push_point(p, false);
++    }
++
++    fn add_quad(&mut self, p1: KurboPoint, p2: KurboPoint, tolerance: f64, budget: &mut usize) {
++        if !self.valid {
++            return;
++        }
++        if !point_is_finite(p1) || !point_is_finite(p2) {
++            self.valid = false;
++            return;
++        }
++        self.has_segment = true;
++        let p0 = self.current;
++        if same_point(p1, p0) && same_point(p2, p0) {
++            self.current = p2;
++            return;
++        }
++        flatten_quad(self, p0, p1, p2, tolerance, MAX_CURVE_DEPTH, budget, true);
++    }
++
++    fn add_cubic(
++        &mut self,
++        p1: KurboPoint,
++        p2: KurboPoint,
++        p3: KurboPoint,
++        tolerance: f64,
++        budget: &mut usize,
++    ) {
++        if !self.valid {
++            return;
++        }
++        if !point_is_finite(p1) || !point_is_finite(p2) || !point_is_finite(p3) {
++            self.valid = false;
++            return;
++        }
++        self.has_segment = true;
++        let p0 = self.current;
++        if same_point(p1, p0) && same_point(p2, p0) && same_point(p3, p0) {
++            self.current = p3;
++            return;
++        }
++        flatten_cubic(
++            self,
++            p0,
++            p1,
++            p2,
++            p3,
++            tolerance,
++            MAX_CURVE_DEPTH,
++            budget,
++            true,
++        );
++    }
++}
++
++fn point_segment_dist_sq(p: KurboPoint, a: KurboPoint, b: KurboPoint) -> f64 {
++    let dx = b.x - a.x;
++    let dy = b.y - a.y;
++    let len2 = dx * dx + dy * dy;
++    let px = p.x - a.x;
++    let py = p.y - a.y;
++    if len2 > 0.0 && len2.is_finite() {
++        let t = (px * dx + py * dy) / len2;
++        if t <= 0.0 {
++            px * px + py * py
++        } else if t >= 1.0 {
++            let qx = p.x - b.x;
++            let qy = p.y - b.y;
++            qx * qx + qy * qy
++        } else {
++            let cross = px * dy - py * dx;
++            (cross * cross) / len2
++        }
++    } else {
++        px * px + py * py
++    }
++}
++
++fn quad_is_flat(p0: KurboPoint, p1: KurboPoint, p2: KurboPoint, tolerance: f64) -> bool {
++    let tol2 = tolerance * tolerance;
++    point_segment_dist_sq(p1, p0, p2) <= tol2
++}
++
++fn cubic_is_flat(
++    p0: KurboPoint,
++    p1: KurboPoint,
++    p2: KurboPoint,
++    p3: KurboPoint,
++    tolerance: f64,
++) -> bool {
++    let tol2 = tolerance * tolerance;
++    point_segment_dist_sq(p1, p0, p3) <= tol2 && point_segment_dist_sq(p2, p0, p3) <= tol2
++}
++
++fn flatten_quad(
++    builder: &mut SubpathBuilder,
++    p0: KurboPoint,
++    p1: KurboPoint,
++    p2: KurboPoint,
++    tolerance: f64,
++    depth: u32,
++    budget: &mut usize,
++    is_final: bool,
++) {
++    if !builder.valid {
++        return;
++    }
++    let flat = depth == 0 || *budget == 0 || quad_is_flat(p0, p1, p2, tolerance);
++    if flat {
++        if *budget > 0 {
++            *budget -= 1;
++        }
++        builder.push_point(p2, !is_final);
++        return;
++    }
++    let p01 = midpoint(p0, p1);
++    let p12 = midpoint(p1, p2);
++    let mid = midpoint(p01, p12);
++    flatten_quad(builder, p0, p01, mid, tolerance, depth - 1, budget, false);
++    flatten_quad(
++        builder,
++        mid,
++        p12,
++        p2,
++        tolerance,
++        depth - 1,
++        budget,
++        is_final,
++    );
++}
++
++fn flatten_cubic(
++    builder: &mut SubpathBuilder,
++    p0: KurboPoint,
++    p1: KurboPoint,
++    p2: KurboPoint,
++    p3: KurboPoint,
++    tolerance: f64,
++    depth: u32,
++    budget: &mut usize,
++    is_final: bool,
++) {
++    if !builder.valid {
++        return;
++    }
++    let flat = depth == 0 || *budget == 0 || cubic_is_flat(p0, p1, p2, p3, tolerance);
++    if flat {
++        if *budget > 0 {
++            *budget -= 1;
++        }
++        builder.push_point(p3, !is_final);
++        return;
++    }
++    let p01 = midpoint(p0, p1);
++    let p12 = midpoint(p1, p2);
++    let p23 = midpoint(p2, p3);
++    let p012 = midpoint(p01, p12);
++    let p123 = midpoint(p12, p23);
++    let mid = midpoint(p012, p123);
++    flatten_cubic(
++        builder,
++        p0,
++        p01,
++        p012,
++        mid,
++        tolerance,
++        depth - 1,
++        budget,
++        false,
++    );
++    flatten_cubic(
++        builder,
++        mid,
++        p123,
++        p23,
++        p3,
++        tolerance,
++        depth - 1,
++        budget,
++        is_final,
++    );
++}
++
++fn arc_steps(angle: f64, radius: f64, tolerance: f64) -> usize {
++    if !angle.is_finite() || angle <= 0.0 {
++        return 0;
++    }
++    let ratio = if radius > 0.0 {
++        (1.0 - tolerance / radius).clamp(-1.0, 1.0)
++    } else {
++        1.0
++    };
++    let max_step_angle = 2.0 * ratio.acos();
++    if !max_step_angle.is_finite() || max_step_angle <= 0.0 {
++        return MAX_ARC_STEPS;
++    }
++    let steps = (angle / max_step_angle).ceil();
++    if !steps.is_finite() || steps >= MAX_ARC_STEPS as f64 {
++        MAX_ARC_STEPS
++    } else {
++        (steps as usize).max(1)
++    }
++}
++
++fn push_positive_poly(out: &mut BezPath, pts: &[KurboPoint]) {
++    if pts.len() < 3 {
++        return;
++    }
++    for &p in pts {
++        if !point_is_finite(p) {
++            return;
++        }
++    }
++    let origin = pts[0];
++    let mut area2 = 0.0;
++    for pair in pts[1..].windows(2) {
++        let ax = pair[0].x - origin.x;
++        let ay = pair[0].y - origin.y;
++        let bx = pair[1].x - origin.x;
++        let by = pair[1].y - origin.y;
++        area2 += ax * by - bx * ay;
++    }
++    if !area2.is_finite() || area2 == 0.0 {
++        return;
++    }
++    out.move_to(origin);
++    if area2 > 0.0 {
++        for p in &pts[1..] {
++            out.line_to(*p);
++        }
++    } else {
++        for p in pts[1..].iter().rev() {
++            out.line_to(*p);
++        }
++    }
++    out.close_path();
++}
++
++impl<'a> StrokeExpander<'a> {
++    fn new(style: &'a Stroke, tolerance: f64) -> Self {
++        Self {
++            style,
++            half_width: style.width * 0.5,
++            tolerance,
++            out: BezPath::new(),
++            scratch: Vec::with_capacity(MAX_ARC_STEPS + 2),
++            flatten_budget: MAX_FLATTEN_SEGMENTS,
++        }
++    }
++
++    fn into_path(self) -> BezPath {
++        self.out
++    }
++
++    fn expand_path(&mut self, path: impl IntoIterator<Item = PathEl>) {
++        let mut builder: Option<SubpathBuilder> = None;
++        let mut pending_start: Option<KurboPoint> = None;
++        for el in path {
++            if !matches!(el, PathEl::MoveTo(_) | PathEl::ClosePath) && builder.is_none() {
++                if let Some(start) = pending_start.take() {
++                    builder = Some(SubpathBuilder::new(start));
++                } else {
++                    continue;
++                }
++            }
++            match el {
++                PathEl::MoveTo(p) => {
++                    if let Some(previous) = builder.take() {
++                        self.flush_subpath(previous);
++                    }
++                    builder = Some(SubpathBuilder::new(p));
++                    pending_start = None;
++                }
++                PathEl::LineTo(p) => {
++                    if let Some(current) = builder.as_mut() {
++                        current.add_line(p);
++                    }
++                }
++                PathEl::QuadTo(p1, p2) => {
++                    let tolerance = self.tolerance;
++                    if let Some(current) = builder.as_mut() {
++                        current.add_quad(p1, p2, tolerance, &mut self.flatten_budget);
++                    }
++                }
++                PathEl::CurveTo(p1, p2, p3) => {
++                    let tolerance = self.tolerance;
++                    if let Some(current) = builder.as_mut() {
++                        current.add_cubic(p1, p2, p3, tolerance, &mut self.flatten_budget);
++                    }
++                }
++                PathEl::ClosePath => {
++                    if let Some(mut previous) = builder.take() {
++                        previous.closed = true;
++                        previous.has_segment = true;
++                        let start = previous.start;
++                        self.flush_subpath(previous);
++                        pending_start = Some(start);
++                    }
++                }
++            }
++        }
++        if let Some(previous) = builder.take() {
++            self.flush_subpath(previous);
++        }
++    }
++
++    fn flush_subpath(&mut self, builder: SubpathBuilder) {
++        if !builder.valid {
++            return;
++        }
++        let mut count = builder.points.len();
++        if builder.closed && count >= 2 && same_point(builder.points[0], builder.points[count - 1])
++        {
++            count -= 1;
++        }
++        if count < 2 {
++            // A zero-length subpath with a segment or close and round caps
++            // paints a filled circle of diameter line_width (ISO 32000-1 §8.5.3.2).
++            if count == 1
++                && builder.has_segment
++                && self.style.start_cap == Cap::Round
++                && self.style.end_cap == Cap::Round
++            {
++                let steps =
++                    arc_steps(core::f64::consts::PI, self.half_width, self.tolerance).max(8);
++                self.push_semicircle(builder.points[0], (1.0, 0.0), steps);
++                self.push_semicircle(builder.points[0], (-1.0, 0.0), steps);
++            }
++            return;
++        }
++        self.expand_polyline(
++            &builder.points[..count],
++            &builder.interior[..count],
++            builder.closed,
++        );
++    }
++
++    fn expand_polyline(&mut self, points: &[KurboPoint], interior: &[bool], closed: bool) {
++        let count = points.len();
++        if count < 2 {
++            return;
++        }
++        let style_join = self.style.join;
++        if closed {
++            for (i, &a) in points.iter().enumerate() {
++                let b = points[(i + 1) % count];
++                if let Some(tangent) = unit_tangent(a, b) {
++                    self.push_segment(a, b, tangent.0, tangent.1);
++                }
++            }
++            for (i, &vertex) in points.iter().enumerate() {
++                let prev = points[(i + count - 1) % count];
++                let next = points[(i + 1) % count];
++                if let (Some(t0), Some(t1)) =
++                    (unit_tangent(prev, vertex), unit_tangent(vertex, next))
++                {
++                    let join = if interior.get(i).copied().unwrap_or(false) {
++                        Join::Round
++                    } else {
++                        style_join
++                    };
++                    self.push_join(vertex, t0, t1, join);
++                }
++            }
++        } else {
++            for pair in points.windows(2) {
++                let a = pair[0];
++                let b = pair[1];
++                if let Some(tangent) = unit_tangent(a, b) {
++                    self.push_segment(a, b, tangent.0, tangent.1);
++                }
++            }
++            if let Some(tangent) = unit_tangent(points[0], points[1]) {
++                self.push_cap(points[0], (-tangent.0, -tangent.1), self.style.start_cap);
++            }
++            if let Some(tangent) = unit_tangent(points[count - 2], points[count - 1]) {
++                self.push_cap(points[count - 1], tangent, self.style.end_cap);
++            }
++            for (i, &vertex) in points
++                .iter()
++                .enumerate()
++                .skip(1)
++                .take(count.saturating_sub(2))
++            {
++                let t0 = unit_tangent(points[i - 1], vertex);
++                let t1 = unit_tangent(vertex, points[i + 1]);
++                if let (Some(t0), Some(t1)) = (t0, t1) {
++                    let join = if interior.get(i).copied().unwrap_or(false) {
++                        Join::Round
++                    } else {
++                        style_join
++                    };
++                    self.push_join(vertex, t0, t1, join);
++                }
++            }
++        }
++    }
++
++    fn push_segment(&mut self, a: KurboPoint, b: KurboPoint, tx: f64, ty: f64) {
++        let nx = -ty;
++        let ny = tx;
++        let hw = self.half_width;
++        let poly = [
++            KurboPoint::new(a.x - nx * hw, a.y - ny * hw),
++            KurboPoint::new(b.x - nx * hw, b.y - ny * hw),
++            KurboPoint::new(b.x + nx * hw, b.y + ny * hw),
++            KurboPoint::new(a.x + nx * hw, a.y + ny * hw),
++        ];
++        push_positive_poly(&mut self.out, &poly);
++    }
++
++    fn push_join(&mut self, vertex: KurboPoint, t0: (f64, f64), t1: (f64, f64), join: Join) {
++        let n0 = (-t0.1, t0.0);
++        let n1 = (-t1.1, t1.0);
++        let cross = t0.0 * t1.1 - t0.1 * t1.0;
++        let dot = t0.0 * t1.0 + t0.1 * t1.1;
++        if cross == 0.0 {
++            if dot < 0.0 && join == Join::Round {
++                let steps =
++                    arc_steps(core::f64::consts::PI, self.half_width, self.tolerance).max(2);
++                self.push_semicircle(vertex, t0, steps);
++            }
++            return;
++        }
++        let (o0, o1) = if cross > 0.0 {
++            ((-n0.0, -n0.1), (-n1.0, -n1.1))
++        } else {
++            (n0, n1)
++        };
++        let hw = self.half_width;
++        let p0 = KurboPoint::new(vertex.x + o0.0 * hw, vertex.y + o0.1 * hw);
++        let p1 = KurboPoint::new(vertex.x + o1.0 * hw, vertex.y + o1.1 * hw);
++        match join {
++            Join::Bevel => {
++                push_positive_poly(&mut self.out, &[vertex, p0, p1]);
++            }
++            Join::Miter => {
++                let mx = o0.0 + o1.0;
++                let my = o0.1 + o1.1;
++                let m_len_sq = mx * mx + my * my;
++                let limit = self.style.miter_limit;
++                let allowed = m_len_sq > 0.0
++                    && limit > 0.0
++                    && (limit.is_infinite() || 4.0 <= limit * limit * m_len_sq);
++                let mut mitered = false;
++                if allowed {
++                    let scale = 2.0 * hw / m_len_sq;
++                    let apex = KurboPoint::new(vertex.x + mx * scale, vertex.y + my * scale);
++                    if point_is_finite(apex) {
++                        push_positive_poly(&mut self.out, &[vertex, p0, apex, p1]);
++                        mitered = true;
++                    }
++                }
++                if !mitered {
++                    push_positive_poly(&mut self.out, &[vertex, p0, p1]);
++                }
++            }
++            Join::Round => {
++                let signed_angle = cross.atan2(dot);
++                let steps = arc_steps(signed_angle.abs(), hw, self.tolerance);
++                if steps > 0 {
++                    self.push_arc_fan(vertex, o0, o1, signed_angle, steps);
++                }
++            }
++        }
++    }
++
++    fn push_arc_fan(
++        &mut self,
++        center: KurboPoint,
++        o0: (f64, f64),
++        o1: (f64, f64),
++        signed_angle: f64,
++        steps: usize,
++    ) {
++        let radius = self.half_width;
++        self.scratch.clear();
++        self.scratch.push(center);
++        let perp = (-o0.1, o0.0);
++        for k in 0..=steps {
++            let unit = if k == 0 {
++                o0
++            } else if k == steps {
++                o1
++            } else {
++                let angle = signed_angle * (k as f64 / steps as f64);
++                let (sin_a, cos_a) = angle.sin_cos();
++                (cos_a * o0.0 + sin_a * perp.0, cos_a * o0.1 + sin_a * perp.1)
++            };
++            self.scratch.push(KurboPoint::new(
++                center.x + unit.0 * radius,
++                center.y + unit.1 * radius,
++            ));
++        }
++        push_positive_poly(&mut self.out, &self.scratch);
++    }
++
++    fn push_semicircle(&mut self, center: KurboPoint, dir: (f64, f64), steps: usize) {
++        if steps == 0 {
++            return;
++        }
++        let radius = self.half_width;
++        let perp = (-dir.1, dir.0);
++        self.scratch.clear();
++        self.scratch.push(center);
++        for k in 0..=steps {
++            let angle =
++                -core::f64::consts::FRAC_PI_2 + core::f64::consts::PI * (k as f64 / steps as f64);
++            let (sin_a, cos_a) = angle.sin_cos();
++            let ux = cos_a * dir.0 + sin_a * perp.0;
++            let uy = cos_a * dir.1 + sin_a * perp.1;
++            self.scratch.push(KurboPoint::new(
++                center.x + ux * radius,
++                center.y + uy * radius,
++            ));
++        }
++        push_positive_poly(&mut self.out, &self.scratch);
++    }
++
++    fn push_cap(&mut self, center: KurboPoint, dir: (f64, f64), cap: Cap) {
++        let hw = self.half_width;
++        match cap {
++            Cap::Butt => {}
++            Cap::Square => {
++                let px = -dir.1;
++                let py = dir.0;
++                let poly = [
++                    KurboPoint::new(center.x - px * hw, center.y - py * hw),
++                    KurboPoint::new(center.x + px * hw, center.y + py * hw),
++                    KurboPoint::new(center.x + (px + dir.0) * hw, center.y + (py + dir.1) * hw),
++                    KurboPoint::new(center.x + (dir.0 - px) * hw, center.y + (dir.1 - py) * hw),
++                ];
++                push_positive_poly(&mut self.out, &poly);
++            }
++            Cap::Round => {
++                let steps = arc_steps(core::f64::consts::PI, hw, self.tolerance).max(2);
++                self.push_semicircle(center, dir, steps);
++            }
++        }
++    }
++}
++
++fn expand_stroke_union(
++    path: impl Iterator<Item = PathEl>,
++    style: &Stroke,
++    tolerance: f64,
++) -> BezPath {
++    if !stroke_width_is_valid(style) {
++        return BezPath::new();
++    }
++    let tolerance = if tolerance.is_finite() && tolerance > 0.0 {
++        tolerance
++    } else {
++        TOL
++    };
++    let mut expander = StrokeExpander::new(style, tolerance);
++    if style.dash_pattern.is_empty() {
++        expander.expand_path(path);
++    } else {
++        let dashed = kurbo::dash(path, style.dash_offset, &style.dash_pattern);
++        expander.expand_path(dashed);
++    }
++    expander.into_path()
++}
++
+ struct FlattenerCallback<'a> {
+     line_buf: &'a mut Vec<Line>,
+     start: Point,
+diff -ruN a/src/flatten_simd.rs b/src/flatten_simd.rs
+--- a/src/flatten_simd.rs
++++ b/src/flatten_simd.rs
+@@ -353,6 +353,17 @@
+     flattened_cubics: Vec<Point32>,
+ }
+ 
++impl FlattenCtx {
++    /// Patched: shrink the reusable cubic buffer after a heavy frame.
++    pub(crate) fn shrink_scratch(&mut self) {
++        const MAX_POINTS: usize = 16_384;
++        self.flattened_cubics.clear();
++        if self.flattened_cubics.capacity() > MAX_POINTS {
++            self.flattened_cubics.shrink_to(MAX_POINTS);
++        }
++    }
++}
++
+ #[inline(always)]
+ fn is_finite_simd<S: Simd>(x: f32x4<S>) -> mask32x4<S> {
+     let simd = x.simd;
+diff -ruN a/src/lib.rs b/src/lib.rs
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -104,7 +104,7 @@
+     mod shared {
+         pub use crate::filter_effects;
+         pub use crate::geometry;
+-        pub use crate::mask::Mask;
++        pub use crate::mask::{Mask, WeakMask};
+         pub use crate::paint::{Image, ImageId, ImageSource, PaintType, Tint, TintMode};
+         pub use crate::pixmap::{PixelMetadata, Pixels, Pixmap};
+         pub use crate::render_state::RenderState;
+diff -ruN a/src/mask.rs b/src/mask.rs
+--- a/src/mask.rs
++++ b/src/mask.rs
+@@ -4,14 +4,18 @@
+ //! Alpha and luminance masks.
+ 
+ use crate::pixmap::Pixmap;
+-use alloc::sync::Arc;
++use alloc::sync::{Arc, Weak};
+ use alloc::vec::Vec;
+ 
+-#[derive(Debug, PartialEq, Eq)]
++#[derive(Clone, Debug, PartialEq, Eq)]
+ struct MaskRepr {
+     data: Vec<u8>,
+     width: u16,
+     height: u16,
++    // The logical size is the layer's. Only the non-constant rectangle has storage.
++    origin: (u16, u16),
++    size: (u16, u16),
++    outside: u8,
+ }
+ 
+ // Note that we are on purpose storing width and height inside the `Arc`
+@@ -20,7 +24,23 @@
+ #[derive(Debug, Clone, PartialEq, Eq)]
+ pub struct Mask(Arc<MaskRepr>);
+ 
++/// A non-owning handle to coverage still referenced by queued draws.
++#[derive(Clone, Debug)]
++pub struct WeakMask(Weak<MaskRepr>);
++
++impl WeakMask {
++    /// Reuse the coverage while any commands still own it.
++    pub fn upgrade(&self) -> Option<Mask> {
++        self.0.upgrade().map(Mask)
++    }
++}
++
+ impl Mask {
++    /// Keep an index entry without keeping the mask pixels alive.
++    pub fn downgrade(&self) -> WeakMask {
++        WeakMask(Arc::downgrade(&self.0))
++    }
++
+     /// Create a new alpha mask from the pixmap.
+     pub fn new_alpha(pixmap: &Pixmap) -> Self {
+         Self::new_with(pixmap, true)
+@@ -51,6 +71,9 @@
+             data,
+             width,
+             height,
++            origin: (0, 0),
++            size: (width, height),
++            outside: 0,
+         }))
+     }
+ 
+@@ -84,9 +107,24 @@
+             data,
+             width: pixmap.width(),
+             height: pixmap.height(),
++            origin: (0, 0),
++            size: (pixmap.width(), pixmap.height()),
++            outside: 0,
+         }))
+     }
+ 
++    /// Place a cropped mask on a logical canvas, with constant coverage elsewhere.
++    pub fn placed(mut self, origin: (u16, u16), size: (u16, u16), outside: u8) -> Self {
++        let repr = Arc::make_mut(&mut self.0);
++        assert!(origin.0.checked_add(repr.size.0).is_some_and(|x| x <= size.0));
++        assert!(origin.1.checked_add(repr.size.1).is_some_and(|y| y <= size.1));
++        repr.origin = origin;
++        repr.width = size.0;
++        repr.height = size.1;
++        repr.outside = outside;
++        self
++    }
++
+     /// Return the width of the mask.
+     #[inline(always)]
+     pub fn width(&self) -> u16 {
+@@ -111,6 +149,11 @@
+             "cannot sample mask outside of its range"
+         );
+ 
+-        repr.data[y as usize * repr.width as usize + x as usize]
++        let x = x.wrapping_sub(repr.origin.0);
++        let y = y.wrapping_sub(repr.origin.1);
++        if x >= repr.size.0 || y >= repr.size.1 {
++            return repr.outside;
++        }
++        repr.data[y as usize * repr.size.0 as usize + x as usize]
+     }
+ }
+diff -ruN a/src/pixmap.rs b/src/pixmap.rs
+--- a/src/pixmap.rs
++++ b/src/pixmap.rs
+@@ -96,7 +96,9 @@
+     ///
+     /// All pixels are initialized to transparent black.
+     pub fn new(width: u16, height: u16) -> Self {
+-        let buf = vec![PremulRgba8::from_u32(0); width as usize * height as usize];
++        // `zeroed_vec` routes through `alloc_zeroed` (calloc) so large targets stay
++        // backed by OS zero pages until rasterizer workers write them in parallel.
++        let buf = bytemuck::zeroed_vec(width as usize * height as usize);
+         Self {
+             width,
+             height,
+@@ -616,7 +618,10 @@
+     for pixel in tail.chunks_exact_mut(4) {
+         let alpha = u16::from(pixel[3]);
+         may_have_transparency |= alpha != 255;
+-        let premultiply = |component| ((u16::from(component) * alpha + 255) >> 8) as u8;
++        let premultiply = |component| {
++            let t = u16::from(component) * alpha + 128;
++            ((t + (t >> 8)) >> 8) as u8
++        };
+         pixel[0] = premultiply(pixel[0]);
+         pixel[1] = premultiply(pixel[1]);
+         pixel[2] = premultiply(pixel[2]);
+diff -ruN a/src/record.rs b/src/record.rs
+--- a/src/record.rs
++++ b/src/record.rs
+@@ -110,6 +110,10 @@
+     pub mask: Option<Mask>,
+     /// Optional clip path applied when compositing the layer.
+     pub clip_path: Option<LayerClip>,
++    /// Whether the layer is initialized with a copy of its parent backdrop and
++    /// composited back by linear interpolation (ISO 32000-1 §11.4.3–11.4.4,
++    /// non-isolated group with Normal outer blend mode).
++    pub non_isolated: bool,
+ }
+ 
+ /// Clip path associated with a recorded layer.
+@@ -255,6 +259,19 @@
+         self.has_non_default_blend = false;
+         self.active_layer = None;
+         self.layer_stack.clear();
++        // Patched: bound retained command-recorder capacities across pooled frames.
++        if self.nodes.capacity() > 16_384 {
++            self.nodes.shrink_to(16_384);
++        }
++        if self.draws.capacity() > 16_384 {
++            self.draws.shrink_to(16_384);
++        }
++        if self.layers.capacity() > 1024 {
++            self.layers.shrink_to(1024);
++        }
++        if self.filter_layers.capacity() > 256 {
++            self.filter_layers.shrink_to(256);
++        }
+     }
+ 
+     /// Push a new layer.
+@@ -287,7 +304,7 @@
+         if layer.props.blend_mode != BlendMode::default() {
+             self.has_non_default_blend = true;
+ 
+-            if parent_layer.is_none() {
++            if self.reaches_root_backdrop() {
+                 self.root_is_blend_target = true;
+             }
+         }
+@@ -381,6 +398,13 @@
+         }
+     }
+ 
++    #[inline]
++    fn reaches_root_backdrop(&self) -> bool {
++        self.layer_stack
++            .iter()
++            .all(|open| self.layers[open.id as usize].props.non_isolated)
++    }
++
+     fn push_layer_node(&mut self, layer_id: u32) {
+         let draw_idx = self.draws.len() as u32;
+ 
+@@ -424,10 +448,10 @@
+     /// Push a draw command.
+     #[inline]
+     pub fn push_draw(&mut self, draw: D, strips: &[Strip]) {
+-        if self.active_layer.is_none()
+-            && draw
+-                .blend_mode()
+-                .is_some_and(|blend_mode| *blend_mode != BlendMode::default())
++        if draw
++            .blend_mode()
++            .is_some_and(|blend_mode| *blend_mode != BlendMode::default())
++            && self.reaches_root_backdrop()
+         {
+             self.root_is_blend_target = true;
+         }
+@@ -515,6 +539,7 @@
+             opacity: 1.0,
+             mask: None,
+             clip_path: None,
++            non_isolated: false,
+         }
+     }
+ 
+diff -ruN a/src/strip_generator.rs b/src/strip_generator.rs
+--- a/src/strip_generator.rs
++++ b/src/strip_generator.rs
+@@ -10,7 +10,7 @@
+ use crate::kurbo::{Affine, PathEl, Rect, Stroke};
+ use crate::peniko::Fill;
+ use crate::strip::Strip;
+-use crate::tile::Tiles;
++use crate::tile::{Tile, Tiles};
+ use crate::{flatten, rect, strip};
+ use alloc::vec::Vec;
+ use peniko::kurbo::StrokeCtx;
+@@ -116,6 +116,11 @@
+         self.height
+     }
+ 
++    /// Return a mutable reference to the line buffer.
++    pub fn line_buf_mut(&mut self) -> &mut Vec<Line> {
++        &mut self.line_buf
++    }
++
+     /// Generate the strips for a filled path.
+     pub fn generate_filled_path(
+         &mut self,
+@@ -138,7 +143,148 @@
+             cull_bbox,
+         );
+ 
++        // Fast path: if every line lies strictly inside one in-viewport tile and there is
++        // no clip path, we can render the single tile directly without running the full
++        // tile generation, sorting, and multi-tile strip rendering pipeline.
++        if clip_path.is_none()
++            && self.width > 0
++            && self.height > 0
++            && !self.line_buf.is_empty()
++            && self.line_buf.len() <= 32
++        {
++            if let Some((tx, ty, has_non_horiz)) = self.single_tile_bounds() {
++                if has_non_horiz {
++                    match strip_storage.generation_mode {
++                        GenerationMode::Replace => strip_storage.strips.clear(),
++                        GenerationMode::Append => {}
++                        GenerationMode::ReplaceAfter(n) => strip_storage.strips.truncate(n),
++                    }
++
++                    strip::render_single_tile(
++                        self.level,
++                        &self.line_buf,
++                        tx,
++                        ty,
++                        fill_rule,
++                        aliasing_threshold,
++                        &mut strip_storage.strips,
++                        &mut strip_storage.alphas,
++                    );
++                    return;
++                }
++            }
++        }
++
++        self.generate_with_clip(aliasing_threshold, strip_storage, fill_rule, clip_path);
++    }
++
++    /// Generate strips from the lines currently in `line_buf`.
++    ///
++    /// If all lines lie strictly inside one in-viewport tile, there is no clip path,
++    /// and the line count is small, returns the tile coordinates and its 16 alpha bytes
++    /// directly on the stack without touching `strip_storage`. Otherwise, generates
++    /// strips into `strip_storage` and returns `None`.
++    pub fn generate_filled_from_lines(
++        &mut self,
++        fill_rule: Fill,
++        aliasing_threshold: Option<u8>,
++        strip_storage: &mut StripStorage,
++        clip_path: Option<PathDataRef<'_>>,
++    ) -> Option<(u16, u16, [u8; 16])> {
++        if clip_path.is_none()
++            && self.width > 0
++            && self.height > 0
++            && !self.line_buf.is_empty()
++            && self.line_buf.len() <= 32
++        {
++            if let Some((tx, ty, true)) = self.single_tile_bounds() {
++                return Some((
++                    tx,
++                    ty,
++                    strip::render_single_tile_alpha(
++                        self.level,
++                        &self.line_buf,
++                        tx,
++                        ty,
++                        fill_rule,
++                        aliasing_threshold,
++                    ),
++                ));
++            }
++        }
++
+         self.generate_with_clip(aliasing_threshold, strip_storage, fill_rule, clip_path);
++        None
++    }
++
++    /// Generate strips (or a single-tile alpha buffer) for a filled path.
++    pub fn generate_filled_path_or_tile(
++        &mut self,
++        path: impl IntoIterator<Item = PathEl>,
++        fill_rule: Fill,
++        transform: Affine,
++        aliasing_threshold: Option<u8>,
++        strip_storage: &mut StripStorage,
++        clip_path: Option<PathDataRef<'_>>,
++    ) -> Option<(u16, u16, [u8; 16])> {
++        let cull_bbox = clip_path
++            .map(|clip_path| clip_path.bbox)
++            .unwrap_or(RectU16::new(0, 0, self.width, self.height));
++        flatten::fill(
++            self.level,
++            path,
++            transform,
++            &mut self.line_buf,
++            &mut self.flatten_ctx,
++            cull_bbox,
++        );
++
++        self.generate_filled_from_lines(fill_rule, aliasing_threshold, strip_storage, clip_path)
++    }
++
++    /// If all lines in `line_buf` lie strictly inside a single in-viewport tile, return that
++    /// tile's coordinates together with whether any line is non-horizontal.
++    fn single_tile_bounds(&self) -> Option<(u16, u16, bool)> {
++        let first = self.line_buf.first()?;
++        let w_f = f32::from(self.width);
++        let h_f = f32::from(self.height);
++
++        let p0 = first.p0;
++        if !(p0.x >= 0.0 && p0.x < w_f && p0.y >= 0.0 && p0.y < h_f) {
++            return None;
++        }
++
++        let tx = (p0.x as u16) / Tile::WIDTH;
++        let ty = (p0.y as u16) / Tile::HEIGHT;
++
++        let x_lo = f32::from(tx * Tile::WIDTH);
++        let x_hi = f32::from(
++            ((u32::from(tx) + 1) * u32::from(Tile::WIDTH)).min(u32::from(self.width)) as u16,
++        );
++        let y_lo = f32::from(ty * Tile::HEIGHT);
++        let y_hi = f32::from(
++            ((u32::from(ty) + 1) * u32::from(Tile::HEIGHT)).min(u32::from(self.height)) as u16,
++        );
++
++        let mut has_non_horiz = false;
++        for line in &self.line_buf {
++            let p0 = line.p0;
++            let p1 = line.p1;
++            if !(p0.x >= x_lo
++                && p0.x < x_hi
++                && p0.y >= y_lo
++                && p0.y < y_hi
++                && p1.x >= x_lo
++                && p1.x < x_hi
++                && p1.y >= y_lo
++                && p1.y < y_hi)
++            {
++                return None;
++            }
++            has_non_horiz |= p0.y != p1.y;
++        }
++
++        Some((tx, ty, has_non_horiz))
+     }
+ 
+     /// Generate the strips for a stroked path.
+@@ -264,6 +410,28 @@
+         self.tiles.reset(width, height);
+         self.temp_storage.clear();
+     }
++
++    /// Patched: bound retained scratch capacities between pooled frames so one dense path does
++    /// not pin tens of megabytes per worker thread.
++    pub fn shrink_scratch(&mut self) {
++        const MAX_LINES: usize = 32_768;
++        const MAX_STRIPS: usize = 16_384;
++        const MAX_ALPHAS: usize = 262_144;
++        self.line_buf.clear();
++        if self.line_buf.capacity() > MAX_LINES {
++            self.line_buf.shrink_to(MAX_LINES);
++        }
++        self.tiles.shrink_scratch();
++        self.flatten_ctx.shrink_scratch();
++        self.stroke_ctx = StrokeCtx::default();
++        self.temp_storage.clear();
++        if self.temp_storage.strips.capacity() > MAX_STRIPS {
++            self.temp_storage.strips.shrink_to(MAX_STRIPS);
++        }
++        if self.temp_storage.alphas.capacity() > MAX_ALPHAS {
++            self.temp_storage.alphas.shrink_to(MAX_ALPHAS);
++        }
++    }
+ }
+ 
+ /// Render strips via `render_fn` with optional clip intersection.
+diff -ruN a/src/strip.rs b/src/strip.rs
+--- a/src/strip.rs
++++ b/src/strip.rs
+@@ -327,6 +327,343 @@
+                                          lines));
+ }
+ 
++/// Render all lines directly into a single tile `(tile_x, tile_y)`, returning the
++/// 16 alpha bytes on the stack without any allocation.
++///
++/// This bypasses tile generation when every line of a filled path lies strictly
++/// inside one in-viewport tile, and produces output bit-identical to
++/// [`render`].
++pub fn render_single_tile_alpha(
++    level: Level,
++    lines: &[Line],
++    tile_x: u16,
++    tile_y: u16,
++    fill_rule: Fill,
++    aliasing_threshold: Option<u8>,
++) -> [u8; 16] {
++    dispatch!(level, simd => render_single_tile_alpha_impl(simd,
++                                                           lines,
++                                                           tile_x,
++                                                           tile_y,
++                                                           fill_rule,
++                                                           aliasing_threshold))
++}
++
++/// Render all lines directly into a single tile `(tile_x, tile_y)`.
++///
++/// This bypasses tile generation when every line of a filled path lies strictly
++/// inside one in-viewport tile, and produces output bit-identical to
++/// [`render`].
++pub fn render_single_tile(
++    level: Level,
++    lines: &[Line],
++    tile_x: u16,
++    tile_y: u16,
++    fill_rule: Fill,
++    aliasing_threshold: Option<u8>,
++    strip_buf: &mut Vec<Strip>,
++    alpha_buf: &mut Vec<u8>,
++) {
++    let strip_start = strip_buf.len();
++    let alpha_start = alpha_buf.len() as u32;
++    let alpha = render_single_tile_alpha(
++        level,
++        lines,
++        tile_x,
++        tile_y,
++        fill_rule,
++        aliasing_threshold,
++    );
++    alpha_buf.extend_from_slice(&alpha);
++    strip_buf.push(Strip::new(
++        tile_x * Tile::WIDTH,
++        tile_y * Tile::HEIGHT,
++        alpha_start,
++        false,
++    ));
++    maybe_emit_sentinel_strip(strip_start, strip_buf, alpha_buf);
++}
++
++#[inline(always)]
++fn maybe_emit_sentinel_strip(strip_start: usize, strip_buf: &mut Vec<Strip>, alpha_buf: &Vec<u8>) {
++    // Emit the final sentinel strip, if we produced at least one strip.
++    if let Some(last_y) = strip_buf[strip_start..].last().map(|s| s.y) {
++        strip_buf.push(Strip::sentinel(last_y, alpha_buf.len() as u32));
++    }
++}
++
++#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
++trait F32x4MaxExt {
++    fn max_if_first_nan_take_second(self, rhs: Self) -> Self;
++}
++#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
++impl<S: Simd> F32x4MaxExt for f32x4<S> {
++    #[inline(always)]
++    fn max_if_first_nan_take_second(self, rhs: Self) -> Self {
++        self.max(rhs)
++    }
++}
++#[cfg(not(any(target_arch = "x86", target_arch = "x86_64")))]
++trait F32x4MaxExt {
++    fn max_if_first_nan_take_second(self, rhs: Self) -> Self;
++}
++#[cfg(not(any(target_arch = "x86", target_arch = "x86_64")))]
++impl<S: Simd> F32x4MaxExt for f32x4<S> {
++    #[inline(always)]
++    fn max_if_first_nan_take_second(self, rhs: Self) -> Self {
++        self.max_precise(rhs)
++    }
++}
++
++/// Accumulate the winding and fractional area coverage of one line within a tile.
++///
++/// `tile_left_x` and `tile_top_y` are the tile's origin in user coordinates.
++/// Returns `None` for horizontal lines (which contribute no winding), otherwise
++/// returns the line's direction `sign` and the accumulated winding `acc` across
++/// the tile.
++#[inline(always)]
++fn accumulate_line<S: Simd>(
++    s: S,
++    line: Line,
++    tile_left_x: f32,
++    tile_top_y: f32,
++    location_winding: &mut [f32x4<S>; Tile::WIDTH as usize],
++) -> Option<(f32, f32x4<S>)> {
++    let p0_x = line.p0.x - tile_left_x;
++    let p0_y = line.p0.y - tile_top_y;
++    let p1_x = line.p1.x - tile_left_x;
++    let p1_y = line.p1.y - tile_top_y;
++
++    // TODO: horizontal geometry has no impact on winding. This branch will be removed when
++    // horizontal geometry is culled at the tile-generation stage.
++    if p0_y == p1_y {
++        return None;
++    }
++
++    // Lines moving upwards (in a y-down coordinate system) add to winding; lines moving
++    // downwards subtract from winding.
++    let sign = (p0_y - p1_y).signum();
++
++    // Calculate winding / pixel area coverage.
++    //
++    // Conceptually, horizontal rays are shot from left to right. Every time the ray crosses a
++    // line that is directed upwards (decreasing `y`), the winding is incremented. Every time
++    // the ray crosses a line moving downwards (increasing `y`), the winding is decremented.
++    // The fractional area coverage of a pixel is the integral of the winding within it.
++    //
++    // Practically, to calculate this, each pixel is considered individually, and we determine
++    // whether the line moves through this pixel. The line's y-delta within this pixel is
++    // accumulated and added to the area coverage of pixels to the right. Within the pixel
++    // itself, the area to the right of the line segment forms a trapezoid (or a triangle in
++    // the degenerate case). The area of this trapezoid is added to the pixel's area coverage.
++    //
++    // For example, consider the following pixel square, with a line indicated by asterisks
++    // starting inside the pixel and crossing its bottom edge. The area covered is the
++    // trapezoid on the bottom-right enclosed by the line and the pixel square. The area is
++    // positive if the line moves down, and negative otherwise.
++    //
++    //  __________________
++    //  |                |
++    //  |         *------|
++    //  |        *       |
++    //  |       *        |
++    //  |      *         |
++    //  |     *          |
++    //  |    *           |
++    //  |___*____________|
++    //     *
++    //    *
++
++    let (line_top_y, line_top_x, line_bottom_y, line_bottom_x) = if p0_y < p1_y {
++        (p0_y, p0_x, p1_y, p1_x)
++    } else {
++        (p1_y, p1_x, p0_y, p0_x)
++    };
++
++    let y_slope = (line_bottom_y - line_top_y) / (line_bottom_x - line_top_x);
++    let x_slope = 1. / y_slope;
++
++    let line_top_y = f32x4::splat(s, line_top_y);
++    let line_bottom_y = f32x4::splat(s, line_bottom_y);
++
++    // See the explanation of this term on the `line_px_left_yx` and `line_px_right_yx`
++    // variables below.
++    let line_px_base_yx = line_top_y.mul_add(-x_slope, line_top_x);
++
++    let px_top_y = f32x4::simd_from(s, [0., 1., 2., 3.]);
++    let px_bottom_y = 1. + px_top_y;
++
++    let ymin = line_top_y.max(px_top_y);
++    let ymax = line_bottom_y.min(px_bottom_y);
++
++    let mut acc = f32x4::splat(s, 0.0);
++
++    for x_idx in 0..Tile::WIDTH {
++        let x_idx_s = f32x4::splat(s, x_idx as f32);
++        let px_left_x = x_idx_s;
++        let px_right_x = 1.0 + x_idx_s;
++
++        // The y-coordinate of the intersections between the line and the pixel's left and
++        // right edges respectively.
++        //
++        // There is some subtlety going on here: `y_slope` will usually be finite, but will
++        // be `inf` for purely vertical lines (`p0_x == p1_x`).
++        //
++        // In the case of `inf`, the resulting slope calculation will be `-inf` or `inf`
++        // depending on whether the pixel edge is left or right of the line, respectively
++        // (from the viewport's coordinate system perspective). The `min` and `max`
++        // y-clamping logic generalizes nicely, as a pixel edge to the left of the line is
++        // clamped to `ymin`, and a pixel edge to the right is clamped to `ymax`.
++        //
++        // In the special case where a vertical line and pixel edge are at the exact same
++        // x-position (collinear), the line belongs to the pixel on whose _left_ edge it is
++        // situated. The resulting slope calculation for the edge the line is situated on
++        // will be NaN, as `0 * inf` results in NaN. This is true for both the left and
++        // right edge.
++        //
++        // We know `ymin` and `ymax` are finite. We require the `max` operation to pick `ymin`
++        // if its first operand is NaN. On x86, that maps to the semantics of `_mm_max_ps`,
++        // which `f32x4::max` emits: that instruction takes element-wise
++        // `if first > second { first } else { second }`. For AArch64, we do require the
++        // `f32x4::max_precise` semantics (as `vmax_f32` returns NaN if either operand is NaN);
++        // however, for AArch64 the precise version should be comparatively less expensive than
++        // on x86. For `min`, we then know both operands are finite, so we can unambiguously
++        // use the relaxed version. If this ever breaks, tests should fail loudly, because NaNs
++        // happen a lot here!
++        let line_px_left_y = (px_left_x - line_top_x)
++            .mul_add(y_slope, line_top_y)
++            .max_if_first_nan_take_second(ymin)
++            .min(ymax);
++        let line_px_right_y = (px_right_x - line_top_x)
++            .mul_add(y_slope, line_top_y)
++            .max_if_first_nan_take_second(ymin)
++            .min(ymax);
++
++        // For each pixel we calculate the x-coordinates of the left- and rightmost points on
++        // the line segment within that pixel. We do this based on the y-offsets of those two
++        // points from the top of the line. This can be calculated as, e.g.,
++        // `(line_px_left_y - line_top_y) * x_slope + line_top_x`.
++        //
++        // Rather than calculating that y-offset twice for each pixel within the loop through
++        // subtracting from the points' y-coordinates, we get rid of that subtraction by baking
++        // it into the algebraic "base" x-coordinate `line_px_base_yx` calculated above the
++        // loop. When adding that term to `y * x_slope` it gives the x-coordinate of the point
++        // along the line.
++        //
++        // Note `x_slope` is always finite, as horizontal geometry is elided.
++        let line_px_left_yx = line_px_left_y.mul_add(x_slope, line_px_base_yx);
++        let line_px_right_yx = line_px_right_y.mul_add(x_slope, line_px_base_yx);
++        let h = (line_px_right_y - line_px_left_y).abs();
++
++        // The trapezoidal area enclosed between the line and the right edge of the pixel
++        // square. More straightforwardly written as follows, but the `madd` is faster.
++        // 0.5 * h * (2. * px_right_x - line_px_right_yx - line_px_left_yx).
++        let area = h * (line_px_right_yx + line_px_left_yx).mul_add(-0.5, px_right_x);
++        location_winding[x_idx as usize] += area.mul_add(sign, acc);
++        acc = h.mul_add(sign, acc);
++    }
++
++    Some((sign, acc))
++}
++
++#[inline(always)]
++fn render_single_tile_alpha_impl<S: Simd>(
++    s: S,
++    lines: &[Line],
++    tile_x: u16,
++    tile_y: u16,
++    fill_rule: Fill,
++    aliasing_threshold: Option<u8>,
++) -> [u8; 16] {
++    let tile_left_x = f32::from(tile_x) * f32::from(Tile::WIDTH);
++    let tile_top_y = f32::from(tile_y) * f32::from(Tile::HEIGHT);
++
++    let mut location_winding = [f32x4::splat(s, 0.0); Tile::WIDTH as usize];
++    for &line in lines {
++        let _ = accumulate_line(s, line, tile_left_x, tile_top_y, &mut location_winding);
++    }
++
++    compute_alpha_mask(s, &mut location_winding, fill_rule, aliasing_threshold)
++}
++
++#[inline(always)]
++fn compute_alpha_mask<S: Simd>(
++    s: S,
++    location_winding: &mut [f32x4<S>; Tile::WIDTH as usize],
++    fill_rule: Fill,
++    aliasing_threshold: Option<u8>,
++) -> [u8; 16] {
++    match fill_rule {
++        Fill::NonZero => {
++            let p1 = f32x4::splat(s, 0.5);
++            let p2 = f32x4::splat(s, 255.0);
++
++            #[expect(clippy::needless_range_loop, reason = "dimension clarity")]
++            for x in 0..Tile::WIDTH as usize {
++                let area = location_winding[x];
++                let coverage = area.abs();
++                let mulled = coverage.mul_add(p2, p1);
++                // Note that we are not storing the location winding here but the actual
++                // alpha value as f32, so we reuse the variable as a temporary storage.
++                // Also note that we need the `min` here because the winding can be > 1
++                // and thus the calculated alpha value need to be clamped to 255.
++                location_winding[x] = mulled.min(p2);
++            }
++        }
++        Fill::EvenOdd => {
++            let p1 = f32x4::splat(s, 0.5);
++            let p2 = f32x4::splat(s, -2.0);
++            let p3 = f32x4::splat(s, 255.0);
++
++            #[expect(clippy::needless_range_loop, reason = "dimension clarity")]
++            for x in 0..Tile::WIDTH as usize {
++                let area = location_winding[x];
++                let im1 = area.mul_add(p1, p1).floor();
++                let coverage = p2.mul_add(im1, area).abs();
++                let mulled = p3.mul_add(coverage, p1);
++                // TODO: It is possible that, unlike for `NonZero`, we don't need the `min`
++                // here.
++                location_winding[x] = mulled.min(p3);
++            }
++        }
++    };
++
++    let p1 = s.combine_f32x4(location_winding[0], location_winding[1]);
++    let p2 = s.combine_f32x4(location_winding[2], location_winding[3]);
++
++    let mut u8_vals = f32_to_u8(s.combine_f32x8(p1, p2));
++
++    if let Some(aliasing_threshold) = aliasing_threshold {
++        u8_vals = s.select_u8x16(
++            u8_vals.simd_ge(u8x16::splat(s, aliasing_threshold)),
++            u8x16::splat(s, 255),
++            u8x16::splat(s, 0),
++        );
++    }
++
++    let mut alpha = [0_u8; 16];
++    alpha.copy_from_slice(u8_vals.as_slice());
++    alpha
++}
++
++#[inline(always)]
++fn flush_alpha_mask<S: Simd>(
++    s: S,
++    location_winding: &mut [f32x4<S>; Tile::WIDTH as usize],
++    fill_rule: Fill,
++    aliasing_threshold: Option<u8>,
++    alpha_buf: &mut Vec<u8>,
++    accumulated_winding: f32x4<S>,
++) {
++    let alpha = compute_alpha_mask(s, location_winding, fill_rule, aliasing_threshold);
++    alpha_buf.extend_from_slice(&alpha);
++
++    #[expect(clippy::needless_range_loop, reason = "dimension clarity")]
++    for x in 0..Tile::WIDTH as usize {
++        location_winding[x] = accumulated_winding;
++    }
++}
++
+ #[inline(always)]
+ fn render_impl<S: Simd>(
+     s: S,
+@@ -345,12 +682,6 @@
+         .checked_next_multiple_of(Tile::WIDTH)
+         .unwrap_or(u16::MAX);
+     let strip_start = strip_buf.len();
+-    let maybe_emit_sentinel_strip = |strip_buf: &mut Vec<Strip>, alpha_buf: &Vec<u8>| {
+-        // Emit the final sentinel strip, if we produced at least one strip.
+-        if let Some(last_y) = strip_buf[strip_start..].last().map(|s| s.y) {
+-            strip_buf.push(Strip::sentinel(last_y, alpha_buf.len() as u32));
+-        }
+-    };
+ 
+     // If no tiles were culled and the tile buffer is empty, we can simply exit. If tiles were
+     // culled, the tile buffer may be empty but there may be winding produced by culled geometry
+@@ -419,7 +750,7 @@
+             should_fill,
+         );
+         if tiles.is_empty() {
+-            maybe_emit_sentinel_strip(strip_buf, alpha_buf);
++            maybe_emit_sentinel_strip(strip_start, strip_buf, alpha_buf);
+ 
+             return;
+         }
+@@ -437,289 +768,117 @@
+         should_fill(winding_delta) && !left_viewport,
+     );
+ 
+-    for (tile_idx, tile) in tiles.iter().copied().chain([Tile::SENTINEL]).enumerate() {
+-        let line = lines[tile.line_idx() as usize];
+-        let tile_left_x = f32::from(tile.x) * f32::from(Tile::WIDTH);
+-        let tile_top_y = f32::from(tile.y) * f32::from(Tile::HEIGHT);
+-        let p0_x = line.p0.x - tile_left_x;
+-        let p0_y = line.p0.y - tile_top_y;
+-        let p1_x = line.p1.x - tile_left_x;
+-        let p1_y = line.p1.y - tile_top_y;
+-
++    for &tile in tiles.iter() {
+         // Push out the winding as an alpha mask when we move to the next location (i.e., a tile
+         // without the same location).
+         if !prev_tile.same_loc(&tile) {
+-            match fill_rule {
+-                Fill::NonZero => {
+-                    let p1 = f32x4::splat(s, 0.5);
+-                    let p2 = f32x4::splat(s, 255.0);
++            flush_alpha_mask(
++                s,
++                &mut location_winding,
++                fill_rule,
++                aliasing_threshold,
++                alpha_buf,
++                accumulated_winding,
++            );
+ 
+-                    #[expect(clippy::needless_range_loop, reason = "dimension clarity")]
+-                    for x in 0..Tile::WIDTH as usize {
+-                        let area = location_winding[x];
+-                        let coverage = area.abs();
+-                        let mulled = coverage.mul_add(p2, p1);
+-                        // Note that we are not storing the location winding here but the actual
+-                        // alpha value as f32, so we reuse the variable as a temporary storage.
+-                        // Also note that we need the `min` here because the winding can be > 1
+-                        // and thus the calculated alpha value need to be clamped to 255.
+-                        location_winding[x] = mulled.min(p2);
++            // Push out the strip if we're moving to a next strip.
++            if !prev_tile.prev_loc(&tile) {
++                debug_assert_eq!(
++                    (prev_tile.x as u32 + 1) * Tile::WIDTH as u32 - strip.x as u32,
++                    ((alpha_buf.len() - strip.alpha_idx() as usize) / usize::from(Tile::HEIGHT)) as u32,
++                    "The number of columns written to the alpha buffer should equal the number of columns spanned by this strip."
++                );
++                strip_buf.push(strip);
++
++                let left_viewport = tile.x == 0;
++                if !prev_tile.same_row(&tile) {
++                    // Emit a final strip in the row if there is non-zero winding for the sparse fill
++                    if winding_delta != 0 {
++                        strip_buf.push(Strip::new(
++                            viewport_width,
++                            prev_tile.y * Tile::HEIGHT,
++                            alpha_buf.len() as u32,
++                            should_fill(winding_delta),
++                        ));
+                     }
+-                }
+-                Fill::EvenOdd => {
+-                    let p1 = f32x4::splat(s, 0.5);
+-                    let p2 = f32x4::splat(s, -2.0);
+-                    let p3 = f32x4::splat(s, 255.0);
++
++                    // Logic identical to the start (see above): fill any vertical gaps (empty rows)
++                    // between the previous and current tile using the row windings.
++                    if has_culled_tiles {
++                        Strip::emit_culled_background(
++                            prev_tile.y + 1,
++                            tile.y,
++                            viewport_width,
++                            strip_buf,
++                            alpha_buf,
++                            &tiles.windings,
++                            should_fill,
++                        );
++
++                        let (wd, acc) =
++                            emit_captive_strip(tile.y, left_viewport, strip_buf, alpha_buf);
++                        winding_delta = wd;
++                        accumulated_winding = acc;
++                    } else {
++                        winding_delta = 0;
++                        accumulated_winding = f32x4::splat(s, 0.0);
++                    };
+ 
+                     #[expect(clippy::needless_range_loop, reason = "dimension clarity")]
+                     for x in 0..Tile::WIDTH as usize {
+-                        let area = location_winding[x];
+-                        let im1 = area.mul_add(p1, p1).floor();
+-                        let coverage = p2.mul_add(im1, area).abs();
+-                        let mulled = p3.mul_add(coverage, p1);
+-                        // TODO: It is possible that, unlike for `NonZero`, we don't need the `min`
+-                        // here.
+-                        location_winding[x] = mulled.min(p3);
++                        location_winding[x] = accumulated_winding;
+                     }
++                } else {
++                    // Note: this fill is mathematically not necessary. It provides a way to reduce
++                    // accumulation of float rounding errors.
++                    accumulated_winding = f32x4::splat(s, winding_delta as f32);
+                 }
+-            };
+-
+-            let p1 = s.combine_f32x4(location_winding[0], location_winding[1]);
+-            let p2 = s.combine_f32x4(location_winding[2], location_winding[3]);
+ 
+-            let mut u8_vals = f32_to_u8(s.combine_f32x8(p1, p2));
+-
+-            if let Some(aliasing_threshold) = aliasing_threshold {
+-                u8_vals = s.select_u8x16(
+-                    u8_vals.simd_ge(u8x16::splat(s, aliasing_threshold)),
+-                    u8x16::splat(s, 255),
+-                    u8x16::splat(s, 0),
++                strip = Strip::new(
++                    tile.x * Tile::WIDTH,
++                    tile.y * Tile::HEIGHT,
++                    alpha_buf.len() as u32,
++                    should_fill(winding_delta) && !left_viewport,
+                 );
+             }
+-
+-            alpha_buf.extend_from_slice(u8_vals.as_slice());
+-
+-            #[expect(clippy::needless_range_loop, reason = "dimension clarity")]
+-            for x in 0..Tile::WIDTH as usize {
+-                location_winding[x] = accumulated_winding;
+-            }
+         }
++        let line = lines[tile.line_idx() as usize];
++        let tile_left_x = f32::from(tile.x) * f32::from(Tile::WIDTH);
++        let tile_top_y = f32::from(tile.y) * f32::from(Tile::HEIGHT);
+ 
+-        // Push out the strip if we're moving to a next strip.
+-        if !prev_tile.same_loc(&tile) && !prev_tile.prev_loc(&tile) {
+-            debug_assert_eq!(
+-                (prev_tile.x as u32 + 1) * Tile::WIDTH as u32 - strip.x as u32,
+-                ((alpha_buf.len() - strip.alpha_idx() as usize) / usize::from(Tile::HEIGHT)) as u32,
+-                "The number of columns written to the alpha buffer should equal the number of columns spanned by this strip."
+-            );
+-            strip_buf.push(strip);
+-
+-            let is_sentinel = tile_idx == tiles.len() as usize;
+-            let left_viewport = tile.x == 0;
+-            if !prev_tile.same_row(&tile) {
+-                // Emit a final strip in the row if there is non-zero winding for the sparse fill
+-                if winding_delta != 0 {
+-                    strip_buf.push(Strip::new(
+-                        viewport_width,
+-                        prev_tile.y * Tile::HEIGHT,
+-                        alpha_buf.len() as u32,
+-                        should_fill(winding_delta),
+-                    ));
+-                }
+-
+-                // Logic identical to the start (see above): fill any vertical gaps (empty rows)
+-                // between the previous and current tile using the row windings.
+-                if has_culled_tiles && !is_sentinel {
+-                    Strip::emit_culled_background(
+-                        prev_tile.y + 1,
+-                        tile.y,
+-                        viewport_width,
+-                        strip_buf,
+-                        alpha_buf,
+-                        &tiles.windings,
+-                        should_fill,
+-                    );
+-
+-                    let (wd, acc) = emit_captive_strip(tile.y, left_viewport, strip_buf, alpha_buf);
+-                    winding_delta = wd;
+-                    accumulated_winding = acc;
+-                } else {
+-                    winding_delta = 0;
+-                    accumulated_winding = f32x4::splat(s, 0.0);
+-                };
+-
+-                #[expect(clippy::needless_range_loop, reason = "dimension clarity")]
+-                for x in 0..Tile::WIDTH as usize {
+-                    location_winding[x] = accumulated_winding;
+-                }
+-            } else {
+-                // Note: this fill is mathematically not necessary. It provides a way to reduce
+-                // accumulation of float rounding errors.
+-                accumulated_winding = f32x4::splat(s, winding_delta as f32);
+-            }
+-
+-            if is_sentinel {
+-                break;
+-            }
+-
+-            strip = Strip::new(
+-                tile.x * Tile::WIDTH,
+-                tile.y * Tile::HEIGHT,
+-                alpha_buf.len() as u32,
+-                should_fill(winding_delta) && !left_viewport,
+-            );
+-        }
+         prev_tile = tile;
+ 
+-        // TODO: horizontal geometry has no impact on winding. This branch will be removed when
+-        // horizontal geometry is culled at the tile-generation stage.
+-        if p0_y == p1_y {
+-            continue;
++        if let Some((sign, acc)) =
++            accumulate_line(s, line, tile_left_x, tile_top_y, &mut location_winding)
++        {
++            winding_delta += sign as i32 * i32::from(tile.winding());
++            accumulated_winding += acc;
+         }
++    }
+ 
+-        // Lines moving upwards (in a y-down coordinate system) add to winding; lines moving
+-        // downwards subtract from winding.
+-        let sign = (p0_y - p1_y).signum();
+-
+-        // Calculate winding / pixel area coverage.
+-        //
+-        // Conceptually, horizontal rays are shot from left to right. Every time the ray crosses a
+-        // line that is directed upwards (decreasing `y`), the winding is incremented. Every time
+-        // the ray crosses a line moving downwards (increasing `y`), the winding is decremented.
+-        // The fractional area coverage of a pixel is the integral of the winding within it.
+-        //
+-        // Practically, to calculate this, each pixel is considered individually, and we determine
+-        // whether the line moves through this pixel. The line's y-delta within this pixel is
+-        // accumulated and added to the area coverage of pixels to the right. Within the pixel
+-        // itself, the area to the right of the line segment forms a trapezoid (or a triangle in
+-        // the degenerate case). The area of this trapezoid is added to the pixel's area coverage.
+-        //
+-        // For example, consider the following pixel square, with a line indicated by asterisks
+-        // starting inside the pixel and crossing its bottom edge. The area covered is the
+-        // trapezoid on the bottom-right enclosed by the line and the pixel square. The area is
+-        // positive if the line moves down, and negative otherwise.
+-        //
+-        //  __________________
+-        //  |                |
+-        //  |         *------|
+-        //  |        *       |
+-        //  |       *        |
+-        //  |      *         |
+-        //  |     *          |
+-        //  |    *           |
+-        //  |___*____________|
+-        //     *
+-        //    *
+-
+-        let (line_top_y, line_top_x, line_bottom_y, line_bottom_x) = if p0_y < p1_y {
+-            (p0_y, p0_x, p1_y, p1_x)
+-        } else {
+-            (p1_y, p1_x, p0_y, p0_x)
+-        };
+-
+-        let y_slope = (line_bottom_y - line_top_y) / (line_bottom_x - line_top_x);
+-        let x_slope = 1. / y_slope;
+-
+-        winding_delta += sign as i32 * i32::from(tile.winding());
+-
+-        let line_top_y = f32x4::splat(s, line_top_y);
+-        let line_bottom_y = f32x4::splat(s, line_bottom_y);
+-
+-        // See the explanation of this term on the `line_px_left_yx` and `line_px_right_yx`
+-        // variables below.
+-        let line_px_base_yx = line_top_y.mul_add(-x_slope, line_top_x);
+-
+-        let px_top_y = f32x4::simd_from(s, [0., 1., 2., 3.]);
+-        let px_bottom_y = 1. + px_top_y;
+-
+-        let ymin = line_top_y.max(px_top_y);
+-        let ymax = line_bottom_y.min(px_bottom_y);
+-
+-        let mut acc = f32x4::splat(s, 0.0);
+-
+-        for x_idx in 0..Tile::WIDTH {
+-            let x_idx_s = f32x4::splat(s, x_idx as f32);
+-            let px_left_x = x_idx_s;
+-            let px_right_x = 1.0 + x_idx_s;
+-
+-            // The y-coordinate of the intersections between the line and the pixel's left and
+-            // right edges respectively.
+-            //
+-            // There is some subtlety going on here: `y_slope` will usually be finite, but will
+-            // be `inf` for purely vertical lines (`p0_x == p1_x`).
+-            //
+-            // In the case of `inf`, the resulting slope calculation will be `-inf` or `inf`
+-            // depending on whether the pixel edge is left or right of the line, respectively
+-            // (from the viewport's coordinate system perspective). The `min` and `max`
+-            // y-clamping logic generalizes nicely, as a pixel edge to the left of the line is
+-            // clamped to `ymin`, and a pixel edge to the right is clamped to `ymax`.
+-            //
+-            // In the special case where a vertical line and pixel edge are at the exact same
+-            // x-position (collinear), the line belongs to the pixel on whose _left_ edge it is
+-            // situated. The resulting slope calculation for the edge the line is situated on
+-            // will be NaN, as `0 * inf` results in NaN. This is true for both the left and
+-            // right edge.
+-            //
+-            // We know `ymin` and `ymax` are finite. We require the `max` operation to pick `ymin`
+-            // if its first operand is NaN. On x86, that maps to the semantics of `_mm_max_ps`,
+-            // which `f32x4::max` emits: that instruction takes element-wise
+-            // `if first > second { first } else { second }`. For AArch64, we do require the
+-            // `f32x4::max_precise` semantics (as `vmax_f32` returns NaN if either operand is NaN);
+-            // however, for AArch64 the precise version should be comparatively less expensive than
+-            // on x86. For `min`, we then know both operands are finite, so we can unambiguously
+-            // use the relaxed version. If this ever breaks, tests should fail loudly, because NaNs
+-            // happen a lot here!
+-            trait F32x4MaxExt {
+-                fn max_if_first_nan_take_second(self, rhs: Self) -> Self;
+-            }
+-            #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+-            impl<S: Simd> F32x4MaxExt for f32x4<S> {
+-                #[inline(always)]
+-                fn max_if_first_nan_take_second(self, rhs: Self) -> Self {
+-                    self.max(rhs)
+-                }
+-            }
+-            #[cfg(not(any(target_arch = "x86", target_arch = "x86_64")))]
+-            impl<S: Simd> F32x4MaxExt for f32x4<S> {
+-                #[inline(always)]
+-                fn max_if_first_nan_take_second(self, rhs: Self) -> Self {
+-                    self.max_precise(rhs)
+-                }
+-            }
+-            let line_px_left_y = (px_left_x - line_top_x)
+-                .mul_add(y_slope, line_top_y)
+-                .max_if_first_nan_take_second(ymin)
+-                .min(ymax);
+-            let line_px_right_y = (px_right_x - line_top_x)
+-                .mul_add(y_slope, line_top_y)
+-                .max_if_first_nan_take_second(ymin)
+-                .min(ymax);
+-
+-            // For each pixel we calculate the x-coordinates of the left- and rightmost points on
+-            // the line segment within that pixel. We do this based on the y-offsets of those two
+-            // points from the top of the line. This can be calculated as, e.g.,
+-            // `(line_px_left_y - line_top_y) * x_slope + line_top_x`.
+-            //
+-            // Rather than calculating that y-offset twice for each pixel within the loop through
+-            // subtracting from the points' y-coordinates, we get rid of that subtraction by baking
+-            // it into the algebraic "base" x-coordinate `line_px_base_yx` calculated above the
+-            // loop. When adding that term to `y * x_slope` it gives the x-coordinate of the point
+-            // along the line.
+-            //
+-            // Note `x_slope` is always finite, as horizontal geometry is elided.
+-            let line_px_left_yx = line_px_left_y.mul_add(x_slope, line_px_base_yx);
+-            let line_px_right_yx = line_px_right_y.mul_add(x_slope, line_px_base_yx);
+-            let h = (line_px_right_y - line_px_left_y).abs();
+-
+-            // The trapezoidal area enclosed between the line and the right edge of the pixel
+-            // square. More straightforwardly written as follows, but the `madd` is faster.
+-            // 0.5 * h * (2. * px_right_x - line_px_right_yx - line_px_left_yx).
+-            let area = h * (line_px_right_yx + line_px_left_yx).mul_add(-0.5, px_right_x);
+-            location_winding[x_idx as usize] += area.mul_add(sign, acc);
+-            acc = h.mul_add(sign, acc);
+-        }
++    // Flush the alpha mask for the final tile and push out its strip.
++    flush_alpha_mask(
++        s,
++        &mut location_winding,
++        fill_rule,
++        aliasing_threshold,
++        alpha_buf,
++        accumulated_winding,
++    );
++    debug_assert_eq!(
++        (prev_tile.x as u32 + 1) * Tile::WIDTH as u32 - strip.x as u32,
++        ((alpha_buf.len() - strip.alpha_idx() as usize) / usize::from(Tile::HEIGHT)) as u32,
++        "The number of columns written to the alpha buffer should equal the number of columns spanned by this strip."
++    );
++    strip_buf.push(strip);
+ 
+-        accumulated_winding += acc;
++    if winding_delta != 0 {
++        strip_buf.push(Strip::new(
++            viewport_width,
++            prev_tile.y * Tile::HEIGHT,
++            alpha_buf.len() as u32,
++            should_fill(winding_delta),
++        ));
+     }
+ 
+     if has_culled_tiles {
+@@ -734,5 +893,5 @@
+         );
+     }
+ 
+-    maybe_emit_sentinel_strip(strip_buf, alpha_buf);
++    maybe_emit_sentinel_strip(strip_start, strip_buf, alpha_buf);
+ }
+diff -ruN a/src/tile.rs b/src/tile.rs
+--- a/src/tile.rs
++++ b/src/tile.rs
+@@ -424,6 +424,7 @@
+ #[derive(Clone, Debug)]
+ pub struct Tiles {
+     tile_buf: Vec<Tile>,
++    scratch: Vec<Tile>,
+     level: Level,
+     sorted: bool,
+     width: u16,
+@@ -437,6 +438,7 @@
+     pub fn new(level: Level, width: u16, height: u16) -> Self {
+         Self {
+             tile_buf: vec![],
++            scratch: vec![],
+             level,
+             sorted: false,
+             width,
+@@ -474,11 +476,240 @@
+         self.sorted = false;
+     }
+ 
++    /// Patched: shrink oversized tile scratch buffers after a heavy frame while keeping modest
++    /// capacity for normal pages.
++    pub fn shrink_scratch(&mut self) {
++        const MAX_TILES: usize = 65_536;
++        self.tile_buf.clear();
++        if self.tile_buf.capacity() > MAX_TILES {
++            self.tile_buf.shrink_to(MAX_TILES);
++        }
++        self.scratch.clear();
++        if self.scratch.capacity() > MAX_TILES {
++            self.scratch.shrink_to(MAX_TILES);
++        }
++    }
++
+     /// Sort the tiles in the container.
+     pub fn sort_tiles(&mut self) {
+         self.sorted = true;
+-        // To enable auto-vectorization.
+-        dispatch!(self.level, _ => self.tile_buf.sort_unstable());
++        let len = self.tile_buf.len();
++        if len <= 1 {
++            return;
++        }
++        if len <= 32 {
++            let already_sorted = self
++                .tile_buf
++                .windows(2)
++                .all(|w| w[0].to_bits() <= w[1].to_bits());
++            if !already_sorted {
++                // Inline insertion sort for small tile counts to avoid dispatch and sort call overhead.
++                for i in 1..len {
++                    let tile = self.tile_buf[i];
++                    let key = tile.to_bits();
++                    let mut j = i;
++                    while j > 0 {
++                        let prev = self.tile_buf[j - 1];
++                        if prev.to_bits() <= key {
++                            break;
++                        }
++                        self.tile_buf[j] = prev;
++                        j -= 1;
++                    }
++                    self.tile_buf[j] = tile;
++                }
++            }
++        } else if len < 128 {
++            // To enable auto-vectorization.
++            dispatch!(self.level, _ => self.tile_buf.sort_unstable());
++        } else {
++            self.sort_tiles_radix();
++        }
++        debug_assert!(self.tile_buf.windows(2).all(|w| w[0] <= w[1]));
++    }
++
++    /// Linear-time stable radix sort on `(y, x)`.
++    ///
++    /// `tile_buf` is always populated in monotonically non-decreasing
++    /// `packed_winding_line_idx` order for tiles sharing the same `(x, y)`
++    /// coordinate: lines are iterated in index order, and each line emits at
++    /// most one tile per coordinate. A stable sort on `(y, x)` therefore gives
++    /// the exact same order as sorting `to_bits()` (`(y, x, packed_winding_line_idx)`)
++    /// with `sort_unstable()`.
++    fn sort_tiles_radix(&mut self) {
++        let n = self.tile_buf.len();
++
++        // Single scan: detect already-sorted input and compute the (x, y) bounds.
++        let mut min_x = u16::MAX;
++        let mut max_x = 0u16;
++        let mut min_y = u16::MAX;
++        let mut max_y = 0u16;
++        let mut sorted = true;
++        let mut prev = 0u64;
++        for tile in &self.tile_buf {
++            let bits = tile.to_bits();
++            sorted &= bits >= prev;
++            prev = bits;
++            min_x = min_x.min(tile.x);
++            max_x = max_x.max(tile.x);
++            min_y = min_y.min(tile.y);
++            max_y = max_y.max(tile.y);
++        }
++        if sorted {
++            return;
++        }
++
++        let dx = usize::from(max_x - min_x) + 1;
++        let dy = usize::from(max_y - min_y) + 1;
++
++        // Fast single-pass 2D counting sort when the bounding box fits in <= 256
++        // buckets. Keys are lexicographic on (y, x), which matches `to_bits()`, and
++        // the stable scatter preserves `packed_winding_line_idx` order within a
++        // coordinate, so the result is bit-identical to sorting `to_bits()`.
++        if dx.saturating_mul(dy) <= 256 {
++            let buckets = dx * dy;
++            let mut counts = [0u32; 256];
++
++            for tile in &self.tile_buf {
++                let k = usize::from(tile.y - min_y) * dx + usize::from(tile.x - min_x);
++                counts[k] += 1;
++            }
++
++            let mut sum = 0u32;
++            for count in &mut counts[..buckets] {
++                let c = *count;
++                *count = sum;
++                sum += c;
++            }
++
++            if self.scratch.len() < n {
++                self.scratch.resize(n, Tile::SENTINEL);
++            }
++
++            let dst = &mut self.scratch[..n];
++            for tile in &self.tile_buf {
++                let k = usize::from(tile.y - min_y) * dx + usize::from(tile.x - min_x);
++                let idx = counts[k] as usize;
++                counts[k] = (idx + 1) as u32;
++                dst[idx] = *tile;
++            }
++            self.scratch.truncate(n);
++            core::mem::swap(&mut self.tile_buf, &mut self.scratch);
++            return;
++        }
++
++        let n_u32 = n as u32;
++
++        // In `make_tiles_analytic_aa` and `make_tiles_msaa`, `tile.x` is bounded by
++        // `width.div_ceil(Tile::WIDTH)` (the single-tile special case can emit `tile_columns`),
++        // and `tile.y` is bounded by `height.div_ceil(Tile::HEIGHT) - 1`. When both tile
++        // dimensions are at most 255, only the low x/y bytes are non-zero, so two passes suffice.
++        let two_pass = self.width.div_ceil(Tile::WIDTH) <= 255
++            && self.height.div_ceil(Tile::HEIGHT) <= 255;
++
++        let need_x0 = min_x != max_x;
++        let need_y0 = min_y != max_y;
++
++        let mut counts_x0 = [0u32; 256];
++        let mut counts_y0 = [0u32; 256];
++
++        if self.scratch.len() < n {
++            self.scratch.resize(n, Tile::SENTINEL);
++        }
++
++        let mut src_in_buf = true;
++        macro_rules! pass {
++            ($counts:expr, $key:expr) => {
++                // Skip buckets where every element has the same digit.
++                if !$counts.contains(&n_u32) {
++                    if src_in_buf {
++                        Self::radix_pass(&self.tile_buf, &mut self.scratch[..n], &$counts, $key);
++                    } else {
++                        Self::radix_pass(&self.scratch[..n], &mut self.tile_buf, &$counts, $key);
++                    }
++                    src_in_buf = !src_in_buf;
++                }
++            };
++        }
++
++        if two_pass {
++            if need_x0 || need_y0 {
++                for tile in &self.tile_buf {
++                    if need_x0 {
++                        counts_x0[usize::from(tile.x & 0xff)] += 1;
++                    }
++                    if need_y0 {
++                        counts_y0[usize::from(tile.y & 0xff)] += 1;
++                    }
++                }
++            }
++
++            if need_x0 {
++                pass!(counts_x0, |t: &Tile| usize::from(t.x & 0xff));
++            }
++            if need_y0 {
++                pass!(counts_y0, |t: &Tile| usize::from(t.y & 0xff));
++            }
++        } else {
++            let need_x1 = (min_x >> 8) != (max_x >> 8);
++            let need_y1 = (min_y >> 8) != (max_y >> 8);
++            let mut counts_x1 = [0u32; 256];
++            let mut counts_y1 = [0u32; 256];
++
++            for tile in &self.tile_buf {
++                if need_x0 {
++                    counts_x0[usize::from(tile.x & 0xff)] += 1;
++                }
++                if need_x1 {
++                    counts_x1[usize::from(tile.x >> 8)] += 1;
++                }
++                if need_y0 {
++                    counts_y0[usize::from(tile.y & 0xff)] += 1;
++                }
++                if need_y1 {
++                    counts_y1[usize::from(tile.y >> 8)] += 1;
++                }
++            }
++
++            if need_x0 {
++                pass!(counts_x0, |t: &Tile| usize::from(t.x & 0xff));
++            }
++            if need_x1 {
++                pass!(counts_x1, |t: &Tile| usize::from(t.x >> 8));
++            }
++            if need_y0 {
++                pass!(counts_y0, |t: &Tile| usize::from(t.y & 0xff));
++            }
++            if need_y1 {
++                pass!(counts_y1, |t: &Tile| usize::from(t.y >> 8));
++            }
++        }
++
++        if !src_in_buf {
++            self.scratch.truncate(n);
++            core::mem::swap(&mut self.tile_buf, &mut self.scratch);
++        }
++    }
++
++    #[inline]
++    fn radix_pass(
++        src: &[Tile],
++        dst: &mut [Tile],
++        counts: &[u32; 256],
++        key: impl Fn(&Tile) -> usize,
++    ) {
++        let mut offsets = [0u32; 256];
++        let mut sum = 0u32;
++        for (offset, &count) in offsets.iter_mut().zip(counts.iter()) {
++            *offset = sum;
++            sum += count;
++        }
++        for tile in src {
++            let k = key(tile);
++            let idx = offsets[k] as usize;
++            offsets[k] += 1;
++            dst[idx] = *tile;
++        }
+     }
+ 
+     /// Get the tile at a certain index.
+@@ -550,9 +781,6 @@
+         let tile_columns = width.div_ceil(Tile::WIDTH);
+         let tile_rows = height.div_ceil(Tile::HEIGHT);
+ 
+-        let px_top = f32x4::from_slice(s, &[0.0, 1.0, 2.0, 3.0]);
+-        let px_bottom = px_top + f32x4::splat(s, 1.0);
+-        let simd_zero = f32x4::splat(s, 0.0);
+         let tile_height_f32 = Tile::HEIGHT as f32;
+ 
+         for (line_idx, line) in lines.iter().take(MAX_LINES_PER_PATH as usize).enumerate() {
+@@ -595,11 +823,9 @@
+             }
+ 
+             let dir = if p0_y >= p1_y { 1 } else { -1 };
+-            let f_dir = dir as f32;
+-            let f_dir_v = f32x4::splat(s, f_dir);
+ 
+             macro_rules! calc_fractional_coverage {
+-                ($y_idx:expr, $segment_top_y:expr, $segment_bottom_y:expr) => {{
++                ($px_top:expr, $px_bottom:expr, $simd_zero:expr, $y_idx:expr, $segment_top_y:expr, $segment_bottom_y:expr) => {{
+                     let y_idx_f32 = f32::from($y_idx);
+                     let local_y_start = ($segment_top_y - y_idx_f32) * tile_height_f32;
+                     let local_y_end = ($segment_bottom_y - y_idx_f32) * tile_height_f32;
+@@ -607,13 +833,17 @@
+                     let start_v = f32x4::splat(s, local_y_start);
+                     let end_v = f32x4::splat(s, local_y_end);
+ 
+-                    (px_bottom.min(end_v) - px_top.max(start_v)).max(simd_zero)
++                    ($px_bottom.min(end_v) - $px_top.max(start_v)).max($simd_zero)
+                 }};
+             }
+ 
+             // Lines fully to the left of the viewport are not visible but still produce winding
+             // which we record here and forward to the rendering stage.
+             if line_right_x < 0.0 {
++                let f_dir_v = f32x4::splat(s, dir as f32);
++                let px_top = f32x4::from_slice(s, &[0.0, 1.0, 2.0, 3.0]);
++                let px_bottom = px_top + f32x4::splat(s, 1.0);
++                let simd_zero = f32x4::splat(s, 0.0);
+                 let is_start_culled = line_top_y < 0.0;
+ 
+                 // This branch is for handling the "start" of the line. In case
+@@ -631,7 +861,14 @@
+                     }
+ 
+                     let fractional_coverage =
+-                        calc_fractional_coverage!(y_top_tiles, line_top_y, line_bottom_y);
++                        calc_fractional_coverage!(
++                            px_top,
++                            px_bottom,
++                            simd_zero,
++                            y_top_tiles,
++                            line_top_y,
++                            line_bottom_y
++                        );
+                     let target_row = &mut self.windings.partial[y_top_tiles as usize];
+                     let current = f32x4::from_slice(s, target_row);
+ 
+@@ -666,7 +903,14 @@
+                     // Ends implicitly cross the top.
+                     self.windings.coarse[y_end_middle as usize] += dir;
+                     let fractional_coverage =
+-                        calc_fractional_coverage!(y_end_middle, line_top_y, line_bottom_y);
++                        calc_fractional_coverage!(
++                            px_top,
++                            px_bottom,
++                            simd_zero,
++                            y_end_middle,
++                            line_top_y,
++                            line_bottom_y
++                        );
+                     let target_row = &mut self.windings.partial[y_end_middle as usize];
+                     let current = f32x4::from_slice(s, target_row);
+                     // Subtract the inverse direction to avoid double counting with the coarse winding.
+@@ -768,6 +1012,10 @@
+                             let row_right_x = f32::max(row_top_x, row_bottom_x).min(line_right_x);
+ 
+                             if row_left_x < 0.0 {
++                                let f_dir_v = f32x4::splat(s, dir as f32);
++                                let px_top = f32x4::from_slice(s, &[0.0, 1.0, 2.0, 3.0]);
++                                let px_bottom = px_top + f32x4::splat(s, 1.0);
++                                let simd_zero = f32x4::splat(s, 0.0);
+                                 self.windings.culled = true;
+ 
+                                 if row_right_x < 0.0 {
+@@ -782,7 +1030,14 @@
+                                     }
+ 
+                                     let fractional_coverage =
+-                                        calc_fractional_coverage!(y_idx, row_top_y, row_bottom_y);
++                                        calc_fractional_coverage!(
++                                            px_top,
++                                            px_bottom,
++                                            simd_zero,
++                                            y_idx,
++                                            row_top_y,
++                                            row_bottom_y
++                                        );
+                                     let target_row = &mut self.windings.partial[y_idx as usize];
+                                     let current = f32x4::from_slice(s, target_row);
+ 
+@@ -810,6 +1065,9 @@
+                                     if off_screen_top_y < off_screen_bottom_y {
+                                         self.windings.mark_row_active(y_idx as usize);
+                                         let fractional_coverage = calc_fractional_coverage!(
++                                            px_top,
++                                            px_bottom,
++                                            simd_zero,
+                                             y_idx,
+                                             off_screen_top_y,
+                                             off_screen_bottom_y
+diff -ruN a/src/util.rs b/src/util.rs
+--- a/src/util.rs
++++ b/src/util.rs
+@@ -102,11 +102,19 @@
+ 
+ impl<T> Div255Ext for T
+ where
+-    T: private::Sealed + core::ops::Add<u16, Output = T> + core::ops::Shr<u32, Output = T>,
++    T: private::Sealed
++        + Copy
++        + core::ops::Add<u16, Output = T>
++        + core::ops::Add<T, Output = T>
++        + core::ops::Shr<u32, Output = T>,
+ {
+     #[inline(always)]
+     fn div_255(self) -> Self {
+-        (self + 255_u16) >> 8_u32
++        // Exact round-to-nearest division by 255 for all values in 0..=65152
++        // without u16 overflow (65152 + 128 + 255 == 65535), avoiding the
++        // +0.5 LSB upward bias of `(x + 255) >> 8` across nested blends.
++        let t = self + 128_u16;
++        (t + (t >> 8_u32)) >> 8_u32
+     }
+ }
+ 
+@@ -361,6 +369,20 @@
+         self.len = 0;
+     }
+ 
++    /// Patched: drop retained elements past `max_len` and trim the remaining entries with `trim`.
++    pub fn shrink_retained(&mut self, max_len: usize, mut trim: impl FnMut(&mut T)) {
++        let keep = max_len.max(self.len);
++        if self.inner.len() > keep {
++            self.inner.truncate(keep);
++        }
++        if self.inner.capacity() > keep.saturating_mul(2).max(64) {
++            self.inner.shrink_to(keep);
++        }
++        for item in &mut self.inner {
++            trim(item);
++        }
++    }
++
+     /// Resize the vector.
+     pub fn resize_with(&mut self, new_len: usize, mut init: impl FnMut() -> T) {
+         let old_len = self.len;

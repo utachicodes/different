@@ -1,0 +1,225 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Copyright 2026 Anomaly Innovations, Inc. -->
+<component type="desktop-application">
+  <id>ly.anoma.Different</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT OR Apache-2.0</project_license>
+  <name>Different</name>
+  <summary>Fast native PDF reader and editor</summary>
+  <developer id="ly.anoma">
+    <name>Anomaly Innovations, Inc.</name>
+  </developer>
+  <description>
+    <p>Different is a fast, native PDF reader and editor for Linux. It opens large documents quickly and works entirely on your device: files are never uploaded and there are no built-in AI features.</p>
+    <p>Features include:</p>
+    <ul>
+      <li>Read, search and navigate PDFs with tabs, outline, thumbnails and text selection.</li>
+      <li>Edit text and images, annotate, fill and sign forms, redact, add comments and stamps, and arrange pages.</li>
+      <li>Recognise scanned pages with local OCR and export to Markdown, plain text, Word, Excel and JSON.</li>
+      <li>Print with the system print dialog and scan from local or network scanners.</li>
+      <li>A command-line tool, <code>different</code>, and an MCP server for scripts and agents.</li>
+    </ul>
+    <p>The interface is translated into 15 languages.</p>
+  </description>
+  <launchable type="desktop-id">ly.anoma.Different.desktop</launchable>
+  <url type="homepage">https://anoma.ly/different</url>
+  <url type="bugtracker">https://github.com/utachicodes/different/issues</url>
+  <url type="vcs-browser">https://github.com/utachicodes/different</url>
+  <screenshots>
+    <screenshot type="default">
+      <image>https://anoma.ly/different/screenshots/different-main.png</image>
+      <caption>Reading and annotating a PDF in Different</caption>
+    </screenshot>
+    <screenshot>
+      <image>https://anoma.ly/different/screenshots/different-edit.png</image>
+      <caption>Editing text and filling forms</caption>
+    </screenshot>
+  </screenshots>
+  <branding>
+    <color type="primary" scheme_preference="light">#f2ead9</color>
+    <color type="primary" scheme_preference="dark">#191512</color>
+  </branding>
+  <supports>
+    <control>keyboard</control>
+    <control>pointing</control>
+    <internet>offline-only</internet>
+  </supports>
+  <requires>
+    <display_length compare="ge">768</display_length>
+  </requires>
+  <content_rating type="oars-1.1" />
+  <categories>
+    <category>Office</category>
+    <category>Viewer</category>
+  </categories>
+  <releases>
+    <release version="1.7.10" date="2026-12-28">
+      <url type="details">https://github.com/utachicodes/different/releases/tag/v1.7.10</url>
+      <description>
+        <ul>
+          <li>Reported overflowing lines, remaining text, and text bounds in add-text and MCP add_text, removed MCP's 20,000-character truncation, and honored live dry_run.</li>
+          <li>Kept short right-hand line text such as dates beside job titles and invoice label values attached to their line in Markdown export.</li>
+        </ul>
+      </description>
+    </release>
+    <release version="1.7.9" date="2026-12-28">
+      <url type="details">https://github.com/utachicodes/different/releases/tag/v1.7.9</url>
+      <description>
+        <ul>
+          <li>Reset the Settings scroll position to the top when switching pages, reopening Settings, or opening a page from plugin actions.</li>
+        </ul>
+      </description>
+    </release>
+    <release version="1.7.8" date="2026-12-28">
+      <url type="details">https://github.com/utachicodes/different/releases/tag/v1.7.8</url>
+      <description>
+        <ul>
+          <li>Rendered normal-blend batched draws straight onto page targets and added lazy state and chunked culling for display-list replay.</li>
+          <li>Sped up text extraction, search, parallel plain-text export, image inspection, named-destination lookups, and TextPage indexing.</li>
+          <li>Streamed PNG contact sheets in bounded memory, bounded parallel CLI streams, and page-scoped mobile selection and search.</li>
+          <li>Wrapped unbroken filenames and paths cleanly inside the password prompt and sibling document dialogs.</li>
+        </ul>
+      </description>
+    </release>
+    <release version="1.7.7" date="2026-12-27">
+      <url type="details">https://github.com/utachicodes/different/releases/tag/v1.7.7</url>
+      <description>
+        <ul>
+          <li>Kept macOS menu checks O(1) per tab to stop UI lag on large PDFs, fixed the page-grid idle redraw spin, and bounded GPU overflow retries.</li>
+          <li>Updated Customize toolbar to preview Show tool labels live and fixed iOS More menu Fit width and Fit page selection pill sizing.</li>
+          <li>Respected table detection modes in DOCX and MCP JSON exports and exported outer-symbol negative currency values as numeric cells in XLSX.</li>
+          <li>Improved table export for coarse ruled groups, unruled numeric sub-columns, phantom blank-headed columns, and mixed currency rows.</li>
+        </ul>
+      </description>
+    </release>
+    <release version="1.7.6" date="2026-12-27">
+      <url type="details">https://github.com/utachicodes/different/releases/tag/v1.7.6</url>
+      <description>
+        <ul>
+          <li>Fixed missing high-resolution JPEG 2000 raster layers on large maps, added windowed decoding and off-tile culling, and reduced multi-document peak memory.</li>
+          <li>Fixed Windows DX12 shader tile over-allocation and updated Rune with macOS accessibility and Intel DX12 fixes.</li>
+          <li>Upgraded internal link hover preview cards with destination framing, hover-in retention, and in-card pan and zoom.</li>
+          <li>Fixed note text overflow across popovers and the Notes sidebar, Fit Page Space alignment, and tight numeric table exports.</li>
+        </ul>
+      </description>
+    </release>
+    <release version="1.7.5" date="2026-12-27">
+      <url type="details">https://github.com/utachicodes/different/releases/tag/v1.7.5</url>
+      <description>
+        <ul>
+          <li>Accepted BER indefinite-length CMS envelopes for CAdES signatures and timestamps while keeping strict DER checks on signed attributes.</li>
+          <li>Kept tightly spaced numeric columns and currency symbols separated into their own cells in Markdown, Word, Excel, and JSON table exports.</li>
+        </ul>
+      </description>
+    </release>
+    <release version="1.7.4" date="2026-12-27">
+      <url type="details">https://github.com/utachicodes/different/releases/tag/v1.7.4</url>
+      <description>
+        <ul>
+          <li>Extended horizontal tab, tab-group header, and new-tab click targets to the top edge of the window while keeping empty-space dragging.</li>
+        </ul>
+      </description>
+    </release>
+    <release version="1.7.3" date="2026-12-27">
+      <url type="details">https://github.com/utachicodes/different/releases/tag/v1.7.3</url>
+      <description>
+        <ul>
+          <li>Kept trailing ruled columns joined with their row labels in Markdown, Word, Excel, and JSON exports without dropping surrounding prose.</li>
+        </ul>
+      </description>
+    </release>
+    <release version="1.7.2" date="2026-12-27">
+      <url type="details">https://github.com/utachicodes/different/releases/tag/v1.7.2</url>
+      <description>
+        <ul>
+          <li>Preserved grouped rows and detached currency columns in borderless stream tables across Markdown, Word, Excel, and JSON exports.</li>
+        </ul>
+      </description>
+    </release>
+    <release version="1.7.1" date="2026-12-27">
+      <url type="details">https://github.com/utachicodes/different/releases/tag/v1.7.1</url>
+      <description>
+        <ul>
+          <li>Added Format painter, in-place styled text editing, command palette OCR aliases, and a per-page progress bar when saving searchable PDFs.</li>
+          <li>Signed every executable and shell extension DLL packed inside the Windows setup for Smart App Control.</li>
+          <li>Inset the sidebar insert-page button clear of the scrollbar and fixed opaque embedded CID font sampling and open text-box focus.</li>
+        </ul>
+      </description>
+    </release>
+    <release version="1.7.0" date="2026-12-26">
+      <url type="details">https://github.com/utachicodes/different/releases/tag/v1.7.0</url>
+      <description>
+        <ul>
+          <li>Added drag-to-resize sidebar, internal link hover previews, Page Grid toggle, smooth scrolling and quit-on-last-tab settings, and Recents dismissal.</li>
+          <li>Added last-used signature memory, clipboard signature paste, signature and stamp placement previews, eight-handle drawing resize, text-markup handles, highlight recolouring, and a text style eyedropper.</li>
+          <li>Added Show hidden text across Desktop, Web, CLI, and MCP, macOS Finder PDF icon and unsaved close indicator, Arabic RTL extraction and search fixes, and update-restart session restoration.</li>
+        </ul>
+      </description>
+    </release>
+    <release version="1.6.3" date="2026-12-26">
+      <url type="details">https://github.com/utachicodes/different/releases/tag/v1.6.3</url>
+      <description>
+        <ul>
+          <li>Prevented CLI batch exports, image extraction, in-place edits, splits, and rendered contact sheets from overwriting each other.</li>
+        </ul>
+      </description>
+    </release>
+    <release version="1.6.2" date="2026-12-26">
+      <url type="details">https://github.com/utachicodes/different/releases/tag/v1.6.2</url>
+      <description>
+        <ul>
+          <li>Cut high-DPI zoom, cold open, and page-flip CPU rendering latency with overlapped output pre-fill and faster glyph and image paths.</li>
+          <li>Improved ISO 32000-1 rendering fidelity, JBIG2 zero-run bounds, degenerate page-box recovery, and CID font fallback.</li>
+          <li>Preserved existing images across Markdown exports and enabled Chinese and other non-Latin text in watermarks and removal labels.</li>
+        </ul>
+      </description>
+    </release>
+    <release version="1.6.1" date="2026-12-26">
+      <url type="details">https://github.com/utachicodes/different/releases/tag/v1.6.1</url>
+      <description>
+        <ul>
+          <li>Fixed overlapping text across the Properties dialog tabs on documents with long page ranges, font lists, or metadata.</li>
+          <li>Virtualized the Standards and Accessibility Findings and Repair lists so thousands of results scroll smoothly.</li>
+        </ul>
+      </description>
+    </release>
+    <release version="1.6.0" date="2026-12-26">
+      <url type="details">https://github.com/utachicodes/different/releases/tag/v1.6.0</url>
+      <description>
+        <ul>
+          <li>Move, resize, reflow, and delete existing PDF text blocks, images, and table rows and columns on Desktop and Web.</li>
+          <li>Added calibrated drawing scale and measurements, Markups list, Saved tools, visual revision overlay, and Replace pages.</li>
+          <li>Exposed every PDF tool under All tools with web deep links, native desktop batch OCR and searchable PDF export, and silent and batch printing.</li>
+          <li>Added Windows Explorer PDF thumbnails and preview pane, FUSE-less AppImage support, and crash and export-overwrite fixes.</li>
+        </ul>
+      </description>
+    </release>
+    <release version="1.5.22" date="2026-12-26">
+      <url type="details">https://github.com/utachicodes/different/releases/tag/v1.5.22</url>
+      <description>
+        <p>What's new in 1.5.22</p>
+        <p>Speed and Windows printing:</p>
+        <ul>
+          <li>Accelerated PDF opening, 4× zooming, and page flipping with lazy system-font lookup, scaled JPEG IDCT, and cross-page image caching.</li>
+          <li>Parallelized large ICC/CMYK color conversions and grid-fitted image reductions, and deferred predefined UCS2 CMap parsing.</li>
+          <li>Fell back to the classic Windows print dialog when the modern dialog fails before showing, fixing printing on Windows 11 IoT LTSC.</li>
+        </ul>
+      </description>
+    </release>
+    <release version="1.5.21" date="2026-12-26">
+      <url type="details">https://github.com/utachicodes/different/releases/tag/v1.5.21</url>
+      <description>
+        <p>What's new in 1.5.21</p>
+        <p>Redaction and page organization:</p>
+        <ul>
+          <li>Scoped scanned-image and soft-mask redactions per page using copy-on-write XObjects so multi-page redactions never black out other pages.</li>
+          <li>Retired unused redaction resources in a single end pass with hex-escaped PDF name parsing and content-stream lexing.</li>
+          <li>Rendered multi-page selection highlights on every selected page in grid view and fixed sidebar row-0 Insert Page button clipping.</li>
+        </ul>
+      </description>
+    </release>
+  </releases>
+  <custom>
+    <value key="x-privacy">https://anoma.ly/different/privacy/</value>
+  </custom>
+</component>

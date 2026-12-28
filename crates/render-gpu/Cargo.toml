@@ -1,0 +1,28 @@
+[package]
+name = "reader-render-gpu"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Optional GPU page renderer: replays reader-core's display lists with vello on wgpu."
+
+[lib]
+# No doctests (rustdoc costs a second a crate in cargo test).
+doctest = false
+
+[dependencies]
+reader-core = { path = "../core" }
+# Same GPU API as the desktop app's UI framework, so the app can share its device.
+wgpu = { package = "rune-gpu", git = "https://github.com/anomalyco/rune", rev = "c9a780a851217699f86df478caa093a58716017d", default-features = false, features = ["metal-backend"] }
+# Classic vello: paths are flattened and rasterised on the GPU, so a page encoded once redraws
+# at any zoom without CPU work per frame.
+# Not vello_gpu: it cuts paths into strips on the CPU every frame at the target size, which on
+# the USGS map is most of what the CPU renderer itself costs (2x: GPU 9-26 ms, CPU 170-570 ms).
+vello = "0.11"
+
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+rune-core = { git = "https://github.com/anomalyco/rune", rev = "c9a780a851217699f86df478caa093a58716017d", default-features = false }
+rune-render-core = { git = "https://github.com/anomalyco/rune", rev = "c9a780a851217699f86df478caa093a58716017d", default-features = false, features = ["metal-wgsl-compiler"] }
+rune-wgsl = { git = "https://github.com/anomalyco/rune", rev = "c9a780a851217699f86df478caa093a58716017d", default-features = false, features = ["hlsl"] }
+vello_shaders = { version = "0.11", default-features = false, features = ["wgsl"] }
