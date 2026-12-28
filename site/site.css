@@ -1,0 +1,67 @@
+/* Site redesign. Builds on the design system tokens (design-system.css):
+   brand navy/orange, light/dark surfaces, pill radii, standard motion. */
+
+body {
+  background: var(--bg);
+  color: var(--fg1);
+  font-family: var(--font-body);
+  -webkit-font-smoothing: antialiased;
+}
+
+a {
+  color: var(--daust-navy);
+}
+
+.header__link,
+.header__github {
+  color: var(--fg2);
+}
+
+.header__link:hover,
+.header__github:hover {
+  color: var(--fg1);
+}
+
+.button {
+  display: inline-block;
+  padding: 0.5rem 1.1rem;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-pill);
+  background: var(--surface);
+  color: var(--fg1);
+  font: inherit;
+  text-decoration: none;
+}
+
+.button.primary {
+  background: var(--daust-navy);
+  border-color: var(--daust-navy);
+  color: #ffffff;
+}
+
+.button:hover {
+  background: var(--surface-2);
+}
+
+.button.primary:hover {
+  background: var(--daust-navy-700);
+}
+
+/* DAUST logo block at the bottom of every page. */
+.daust-logo {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 2rem 1rem;
+  color: var(--fg3);
+}
+
+.daust-logo img {
+  height: 44px;
+}
+
+.daust-logo p {
+  margin: 0;
+  font-size: var(--text-sm);
+}

@@ -47,6 +47,9 @@ cp theme.js "$OUT/theme.js"
 cp boot.js "$OUT/boot.js"
 cp og.png "$OUT/og.png"
 cp design-system.css "$OUT/design-system.css"
+cp site.css "$OUT/site.css"
+mkdir -p "$OUT/assets"
+cp assets/logo-daust.png "$OUT/assets/logo-daust.png"
 cp -R brand js models audio "$OUT/"
 
 # What only the web app can answer goes between <!--app--> and <!--/app-->: with no app in this
