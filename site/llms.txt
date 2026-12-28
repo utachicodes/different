@@ -1,6 +1,6 @@
 # Different
 
-> Different is a free, open source (MIT / Apache-2.0), local-first PDF viewer, editor, CLI, and MCP server built in Rust by Anomaly. It runs on macOS, Windows, Linux, and in the browser via WebAssembly with zero document uploads, zero accounts, zero ads, and no built-in AI features.
+> Different is a free, open source (MIT / Apache-2.0), local-first PDF viewer, editor, CLI, and MCP server built in Rust by DAUST. It runs on macOS, Windows, Linux, and in the browser via WebAssembly with zero document uploads, zero accounts, zero ads, and no built-in AI features.
 
 Different is engineered headless-first around shared Rust crates (`reader-core`, `reader-ops`, `reader-ocr`, `reader-export`). Every interactive capability in the desktop and web app—including in-place content-stream text editing, permanent verified redaction, offline on-device OCR, annotations, AcroForms, signatures, page assembly, document comparison, and structured export to Markdown, Word, and Excel—is also exposed through 91 `different` CLI commands and a built-in local Model Context Protocol (MCP) server.
 
@@ -35,5 +35,5 @@ Different is engineered headless-first around shared Rust crates (`reader-core`,
 
 ## Optional
 
-- [Anomaly](https://utachicodes.github.io): maker of Different (Anomaly Innovations, Inc.)
+- [DAUST](https://www.daust.org): maker of Different (Dakar American University of Science and Technology)
 - [Contact](mailto:help@utachicodes.github.io): support and privacy inquiries

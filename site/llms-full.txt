@@ -1,6 +1,6 @@
 # Different — Complete Reference Documentation
 
-> Different is a free, open source (MIT / Apache-2.0), local-first PDF viewer, editor, headless CLI, and Model Context Protocol (MCP) server built in Rust by Anomaly Innovations, Inc. It runs natively on macOS, Windows, and Linux and locally in the browser via WebAssembly. No account, no subscription, no ads, no analytics SDKs, no document uploads, and no built-in AI features.
+> Different is a free, open source (MIT / Apache-2.0), local-first PDF viewer, editor, headless CLI, and Model Context Protocol (MCP) server built in Rust by DAUST (Dakar American University of Science and Technology). It runs natively on macOS, Windows, and Linux and locally in the browser via WebAssembly. No account, no subscription, no ads, no analytics SDKs, no document uploads, and no built-in AI features.
 
 - Website: %SITE_URL%/
 <!--app-->
@@ -9,7 +9,7 @@
 - Source Repository: https://github.com/utachicodes/different
 - License: MIT OR Apache-2.0
 - Current Release Version: %APP_VERSION%
-- Maker: Anomaly Innovations, Inc. (https://utachicodes.github.io)
+- Maker: DAUST, Dakar American University of Science and Technology (https://www.daust.org)
 - Contact: help@utachicodes.github.io
 
 ---
@@ -237,7 +237,7 @@ Pages: %SITE_URL%/security/ and %SITE_URL%/privacy/
 - **Zero document uploads**: All PDF processing runs locally. No account, no ads, no analytics SDKs, no crash-report uploads, no cookies.
 - **Strict Content Security Policy**: Static site and web app enforce `frame-ancestors 'none'` and disallow external trackers/scripts/CDNs.
 - **Untrusted PDF hardening**: External links restricted to `https`, `http`, `mailto`; remote media never fetched silently; form submission restricted to public `https` with full payload preview and confirmation; embedded PDF scripts inspectable statically via `different scripts` without execution.
-- **Optional Google Drive (browser app)**: Zero Google scripts loaded unless opened from Google Drive or via Save as (Drive). Requests only per-file `drive.file` and `drive.install` scopes. PDFs and OAuth tokens travel directly between browser and Google (never Anomaly). Access token lives strictly in page memory (~1 hour) and is never written to `localStorage` or disk.
+- **Optional Google Drive (browser app)**: Zero Google scripts loaded unless opened from Google Drive or via Save as (Drive). Requests only per-file `drive.file` and `drive.install` scopes. PDFs and OAuth tokens travel directly between browser and Google (never DAUST). Access token lives strictly in page memory (~1 hour) and is never written to `localStorage` or disk.
 - **Update & enterprise controls**: Desktop updates are signed and SHA-256 verified. Disable update checks via `READER_DISABLE_UPDATES=1` or the enterprise `DisableUpdates` policy (macOS and Windows).
 
 ---
