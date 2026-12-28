@@ -3,15 +3,7 @@
   </a>
 </p>
 
-<p align="center">
-  <a href="https://utachicodes.github.io/different/">
-    <picture>
-      <source media="(prefers-color-scheme: dark)" srcset="site/brand/wordmark-tight-light.svg" />
-      <source media="(prefers-color-scheme: light)" srcset="site/brand/wordmark-tight-ink.svg" />
-      <img src="site/brand/wordmark-tight-ink.svg" alt="Different" height="44" />
-    </picture>
-  </a>
-</p>
+
 
 <p align="center">
   A free, open source, local-first PDF reader, editor, CLI, and MCP server built in Rust on <a href="https://github.com/anomalyco/rune">Rune</a>.<br />
