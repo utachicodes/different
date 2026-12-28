@@ -1,0 +1,214 @@
+/* Design system tokens, ported from the design system source
+   Source: apps/portal/src/app/globals.css (:root and :root[data-theme="dark"]).
+   Light tokens on :root, dark overrides under html[data-theme="dark"]. */
+
+:root {
+  /* Brand core */
+  --daust-navy: #153b6a;
+  --daust-navy-deep: #0f2c50;
+  --daust-navy-700: #1d4a82;
+  --daust-orange: #ed8425;
+  --daust-orange-600: #d6731a;
+  --daust-steel: #9da6ae;
+  --daust-white: #ffffff;
+
+  /* cool, navy-tinted neutral ramp */
+  --gray-50: #f5f7f9;
+  --gray-100: #e9edf2;
+  --gray-200: #d7dee6;
+  --gray-300: #bcc6d1;
+  --gray-400: #9da6ae;
+  --gray-500: #6c7884;
+  --gray-600: #4d5965;
+  --gray-700: #36414d;
+  --gray-800: #232c36;
+  --gray-900: #141a21;
+
+  /* Semantic surfaces */
+  --bg: #ffffff;
+  --bg-subtle: #f5f7f9;
+  --bg-tint: #eaf0f7;
+  --bg-navy: var(--daust-navy);
+  --surface: #ffffff;
+  --surface-2: #f5f7f9;
+  --surface-sunk: #f5f7f9;
+  --border: #d7dee6;
+  --border-strong: #bcc6d1;
+  --divider: #e9edf2;
+
+  /* Foreground / text */
+  --fg1: #141a21;
+  --fg2: #4d5965;
+  --fg3: #6c7884;
+  --fg-faint: #9da6ae;
+  --fg-on-navy: #ffffff;
+  --fg-on-navy-muted: #b9c4d4;
+
+  /* Accent / CTA roles, derived from the brand tokens above. */
+  --accent: var(--daust-navy);
+  --accent-hover: var(--daust-navy-700);
+  --accent-bg: color-mix(in srgb, var(--daust-navy) 8%, white);
+  --accent-fg-on: #ffffff;
+  --cta: var(--daust-orange);
+  --cta-hover: var(--daust-orange-600);
+  --focus-ring: 0 0 0 3px color-mix(in srgb, var(--daust-navy) 28%, transparent);
+
+  /* Status — the -500 values are the canonical ones; short aliases kept for
+     the existing screens that already reference --success/--danger/etc. */
+  --success-500: #2e7d52;
+  --success-400: #4caf7d;
+  --warning-500: #ed8425;
+  --warning-400: #f0a05b;
+  --error-500: #c0392b;
+  --error-400: #e06557;
+  --info-500: #1d4a82;
+  --info-400: #5b89c0;
+  --success: var(--success-500);
+  /* Accessible warning foreground; keep the brighter ramp for fills and markers. */
+  --warning: #8a4b0f;
+  --danger: var(--error-500);
+  --info: var(--info-500);
+
+  /* Brand gradients — the navy ramp is the only true gradient in the system.
+     Built from the brand tokens (not literal hex) for the same reason as the
+     accent/CTA roles above: a student theme overriding those tokens reskins
+     these gradients for free. */
+  --grad-brand: linear-gradient(
+    135deg,
+    var(--daust-navy) 0%,
+    var(--daust-navy-700) 100%
+  );
+  --grad-hero: linear-gradient(180deg, #ffffff 0%, #f5f7f9 100%);
+  --grad-dark-surface: linear-gradient(
+    150deg,
+    var(--daust-navy-deep) 0%,
+    var(--daust-navy) 70%,
+    var(--daust-navy-700) 100%
+  );
+
+  /* Type */
+  --font-display: "Saira", system-ui, sans-serif;
+  --font-body:
+    "Montserrat", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font-mono:
+    "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+
+  --text-xs: 0.75rem;
+  --text-sm: 0.875rem;
+  --text-base: 1rem;
+  --text-lg: 1.125rem;
+  --text-xl: 1.375rem;
+  --text-2xl: 1.75rem;
+  --text-3xl: 2.25rem;
+  --text-4xl: 3rem;
+  --text-5xl: 4rem;
+  --text-6xl: 5.5rem;
+
+  --leading-tight: 1.05;
+  --leading-snug: 1.2;
+  --leading-normal: 1.55;
+  --tracking-wide: 0.04em;
+  --tracking-wider: 0.12em;
+
+  --weight-regular: 400;
+  --weight-medium: 500;
+  --weight-semibold: 600;
+  --weight-bold: 700;
+  --weight-black: 800;
+
+  /* Spacing (4px base) */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 24px;
+  --space-6: 32px;
+  --space-7: 48px;
+  --space-8: 64px;
+  --space-9: 96px;
+
+  /* Radii — the pill is core to the brand */
+  --radius-xs: 4px;
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --radius-lg: 14px;
+  --radius-xl: 22px;
+  --radius-pill: 999px;
+
+  /* Elevation — navy-tinted, never gray/black */
+  --shadow-xs: 0 1px 2px rgba(15, 44, 80, 0.06);
+  --shadow-sm:
+    0 1px 3px rgba(15, 44, 80, 0.08), 0 1px 2px rgba(15, 44, 80, 0.06);
+  --shadow-md:
+    0 4px 14px rgba(15, 44, 80, 0.1), 0 2px 4px rgba(15, 44, 80, 0.06);
+  --shadow-lg: 0 14px 40px rgba(15, 44, 80, 0.16);
+  --shadow-xl: 0 18px 50px rgba(15, 44, 80, 0.22);
+  --shadow-navy: 0 18px 50px rgba(15, 44, 80, 0.3);
+
+  /* Motion — restrained: fades/rises, no bounce or spring */
+  --ease-standard: cubic-bezier(0.2, 0.7, 0.3, 1);
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --dur-fast: 130ms;
+  --dur-base: 200ms;
+  --dur-slow: 280ms;
+
+  /* Lists (components/data-table) */
+  --dt-row-line: #f0f3f6;
+  --dt-row-hover: #f9fafb;
+  --dt-row-active: #f7f9fc;
+  --dt-tab-line: #e3e8ee;
+  --dt-chip-bg: #eef2f7;
+  --dt-text: #36414d;
+  --dt-menu-shadow: 0 18px 44px rgba(15, 44, 80, 0.18);
+  --dt-on-navy-link: #ffb066;
+  --dt-on-navy-quiet: #cdd6e3;
+  --dt-num-red: #b3291c;
+
+  /* Status pills: background, then text */
+  --tone-gray-bg: #eef1f4;
+  --tone-gray-fg: #6c7884;
+  --tone-soft-bg: var(--gray-50);
+  --tone-soft-fg: var(--fg3);
+  --tone-blue-bg: #e8f0fb;
+  --tone-blue-fg: #1d4a82;
+  --tone-orange-bg: #fdf1e6;
+  --tone-orange-fg: #b5610f;
+  --tone-navy-bg: #eef2f7;
+  --tone-navy-fg: #153b6a;
+  --tone-purple-bg: #f3ecf8;
+  --tone-purple-fg: #6b3590;
+  --tone-teal-bg: #e3f3f3;
+  --tone-teal-fg: #1d6f6f;
+  --tone-green-bg: #e6f2ec;
+  --tone-green-fg: #2e7d52;
+  --tone-red-bg: #fbeae8;
+  --tone-red-fg: #a5281b;
+}
+
+
+html[data-theme="dark"] {
+  --dt-row-line: #232c36;
+  --dt-row-hover: #1b232c;
+  --dt-row-active: #1f2935;
+  --dt-tab-line: #36414d;
+  --dt-chip-bg: #232c36;
+  --dt-text: #d7dee6;
+  --dt-menu-shadow: 0 18px 44px rgba(0, 0, 0, 0.5);
+  --dt-num-red: #e06557;
+  --tone-gray-bg: #2a333d;
+  --tone-gray-fg: #bcc6d1;
+  --tone-blue-bg: #1b2f4a;
+  --tone-blue-fg: #9dc0ee;
+  --tone-orange-bg: #3d2b14;
+  --tone-orange-fg: #f0a05b;
+  --tone-navy-bg: #1b2f4a;
+  --tone-navy-fg: #b9d0ee;
+  --tone-purple-bg: #33244a;
+  --tone-purple-fg: #cdb2e6;
+  --tone-teal-bg: #123636;
+  --tone-teal-fg: #7fd0d0;
+  --tone-green-bg: #15342a;
+  --tone-green-fg: #7fd0a4;
+  --tone-red-bg: #3f1d1a;
+  --tone-red-fg: #f0a39a;
+}
