@@ -92,6 +92,10 @@ target/release/different verify signed.pdf --json  # checks signer trust against
 nix run . -- file.pdf                             # the app, built by Nix
 ```
 
+## Design
+
+The site ships design system tokens (`site/design-system.css`), ported from the design system source (`apps/portal/src/app/globals.css`). The tokens define the brand colors, surfaces, typography, spacing, radii, elevation and motion, plus dark-theme overrides under `html[data-theme="dark"]`. The site pages opt into them by using the same custom property names (`--paper`, `--ink`, `--soft`, `--red`) that the mapping block sets, and a light/dark toggle (`site/theme.js`, stored in `localStorage`) switches `data-theme` on the document element. Rust and CLI output keep their own styling; the design system applies to the web site.
+
 ## License
 
 Licensed under either of [Apache License, Version 2.0](LICENSE-APACHE) or [MIT license](LICENSE-MIT), at your option.

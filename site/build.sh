@@ -43,6 +43,7 @@ cp ../apps/desktop/assets/icon/png/apple-touch-icon.png "$OUT/apple-touch-icon.p
 cp ../apps/desktop/assets/icon/png/icon-256.png "$OUT/icon-256.png"
 cp ../apps/desktop/assets/icon/png/icon-512.png "$OUT/icon-512.png"
 cp download.js "$OUT/download.js"
+cp theme.js "$OUT/theme.js"
 cp boot.js "$OUT/boot.js"
 cp og.png "$OUT/og.png"
 cp design-system.css "$OUT/design-system.css"
