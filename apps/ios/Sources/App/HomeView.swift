@@ -1,12 +1,12 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// Home (docs: first start, Home and Settings, direction A): the first time, three ways in (Open a
-/// PDF, Scan a document, Try a sample); then the scans left unfinished, the documents opened before
-/// (their first page, where they were left, a lock on a protected one), and Open and Scan in the
-/// bottom bar (in the top bar on iPad, the list a readable column). Settings in the top bar. Under the
-/// title a search field, then the tabs: Recents, Scans (the Scans folder) and All PDFs (every PDF in
-/// the app's folder and the folders picked); what's typed filters every tab by name.
+/// Home, as the desktop's start screen: a card to open a PDF, the scans left unfinished, the documents
+/// opened before (their first page, where they were left, a lock on a protected one), then the tools as
+/// tiles, each asking for its PDF first (on iPad the list is a readable column). Settings in the top bar.
+/// Under the title a search field, then the tabs: Recents, Scans (the Scans folder) and All PDFs (every PDF
+/// in the app's folder and the folders picked); what's typed filters every tab by name. Scans and All PDFs
+/// have Open and Scan in the bottom bar.
 struct HomeView: View {
     let library: Library
     let pdfs: PdfIndex
@@ -14,6 +14,8 @@ struct HomeView: View {
     @State private var importing = false
     /// The importer picks a folder for All PDFs (Add folder), not a PDF to open.
     @State private var pickingFolder = false
+    /// The tool the importer picks a PDF for (a tile's), none for Open.
+    @State private var tool: HomeTool?
     @State private var settings = false
     /// Home's tabs: Recents (0), All PDFs (1) or Scans (2), shown in the order Recents, Scans, All PDFs.
     @SceneStorage("home-tab") private var tab = 0
@@ -56,9 +58,6 @@ struct HomeView: View {
                 }
             } else if tab == 2 {
                 ScansView(pdfs: pdfs, window: window, query: needle, delete: delete)
-            } else if empty, needle.isEmpty {
-                // The maker's wordmark gives way to the pill and the keyboard.
-                FirstRun(open: { pickingFolder = false; importing = true }, scan: { window.scan(ScanTarget()) }, sample: { window.openSample() }, signed: pending == nil && window.opening == nil && !searching)
             } else {
                 list
             }
@@ -106,7 +105,7 @@ struct HomeView: View {
         .toolbar { toolbar }
         .sheet(isPresented: $settings) { SettingsView().presentationSizing(.page) }
         .fileImporter(isPresented: $importing, allowedContentTypes: pickingFolder ? [.folder] : FileName.openPdfTypes) { result in
-            if case let .success(url) = result { if pickingFolder { pdfs.add(url) } else { window.open(url: url) } }
+            if case let .success(url) = result { if pickingFolder { pdfs.add(url) } else { window.open(url: url, tool: tool) } }
             pickingFolder = false
         }
     }
@@ -121,7 +120,7 @@ struct HomeView: View {
                 HStack(spacing: 8) {
                     Button(Strings.settings, systemImage: "gearshape") { settings = true }
                     if tab == 1 { AllPDFsControls(pdfs: pdfs) { pickingFolder = true; importing = true } }
-                    if sizeClass == .regular, !empty || tab != 0 {
+                    if sizeClass == .regular, tab != 0 {
                         Button(Strings.scanDocument, systemImage: "doc.viewfinder") { window.scan(ScanTarget()) }
                     }
                 }
@@ -131,7 +130,7 @@ struct HomeView: View {
                 .menuStyle(.button)
                 .controlSize(.large)
                 // One height across the row: Open as large as the circles beside it.
-                if sizeClass == .regular, !empty || tab != 0 { openButton.controlSize(.large) }
+                if sizeClass == .regular, tab != 0 { openButton.controlSize(.large) }
             }
             // The tabs fit the width; where even title-wide segments can't (German at the largest text
             // sizes on an iPhone SE), they scroll.
@@ -145,8 +144,7 @@ struct HomeView: View {
         .padding(.bottom, 8)
         .frame(maxWidth: sizeClass == .regular ? 680 : .infinity)
         .frame(maxWidth: .infinity)
-        // Its own height only: a colour reaching into the safe area would cover the large title.
-        .background(Color(.systemBackground), ignoresSafeAreaEdges: [])
+        .background(tab == 0 ? Color.home : Color(.systemBackground), ignoresSafeAreaEdges: .top)
         .background { Button(Strings.allPdfsSearch) { searching = true }.keyboardShortcut("f").hidden().accessibilityHidden(true) }
         .background(alignment: .topLeading) {
             Color.clear.frame(width: 1, height: 1).accessibilityElement().accessibilityLabel(About.name).accessibilityAddTraits(.isHeader)
@@ -159,6 +157,17 @@ struct HomeView: View {
 
     private var list: some View {
         List {
+            if needle.isEmpty {
+                Section {
+                    OpenCard(open: { pick(nil) }, sample: empty ? { window.openSample() } : nil)
+                        .listRowInsets(EdgeInsets())
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
+                } header: {
+                    // A header, not in the row: a row's corners are cut round.
+                    HomeLogo()
+                }
+            }
             // Unfinished scans have no name to find: they wait for the search to be cleared.
             if !window.drafts.isEmpty, needle.isEmpty {
                 Section {
@@ -192,13 +201,27 @@ struct HomeView: View {
                             }
                     }
                 } header: {
-                    Text(Strings.recent)
+                    HomeHeading(Strings.recent)
+                }
+            }
+            if needle.isEmpty {
+                Section {
+                    ToolTiles(pick: { pick($0) }, scan: { window.scan(ScanTarget()) })
+                        .listRowInsets(EdgeInsets())
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
+                } header: {
+                    HomeHeading(Strings.menuTools)
                 }
             }
         }
-        .listStyle(.plain)
-        .frame(maxWidth: sizeClass == .regular ? 680 : .infinity)
+        .listStyle(.insetGrouped)
+        .listSectionSpacing(16)
+        .contentMargins(.top, 8, for: .scrollContent)
+        .scrollContentBackground(.hidden)
+        .frame(maxWidth: sizeClass == .regular ? 688 : .infinity)
         .frame(maxWidth: .infinity)
+        .background(Color.home)
         .sheet(item: $renaming, onDismiss: renameChosen) { r in
             NameSheet(title: Strings.renameTitle, action: Strings.renameTitle, ext: r.url.pathExtension, name: r.name, taken: { FileName.taken(r.url, $0) }) { name, _ in
                 var chosen = r
@@ -221,6 +244,13 @@ struct HomeView: View {
                 .ignoresSafeArea()
                 .onDisappear { if s.scoped { s.url.stopAccessingSecurityScopedResource() } }
         }
+    }
+
+    /// The picker, for `tool` or just to read.
+    private func pick(_ tool: HomeTool?) {
+        self.tool = tool
+        pickingFolder = false
+        importing = true
     }
 
     /// Out of the list, Undo in a pill for a moment (the file stays where it is).
@@ -297,9 +327,9 @@ struct HomeView: View {
     }
 
     @ToolbarContentBuilder private var toolbar: some ToolbarContent {
-        // Open and Scan: beside the list, on Scans and All PDFs too (the first run has its own); on the
-        // iPad in the search's row (`header`).
-        if !empty || tab != 0 {
+        // Open and Scan: on Scans and All PDFs (Recents has its card and tiles); on the iPad in the
+        // search's row (`header`).
+        if tab != 0 {
             if sizeClass != .regular {
                 ToolbarItem(placement: .bottomBar) { openButton }
                 ToolbarSpacer(.fixed, placement: .bottomBar)
@@ -312,7 +342,7 @@ struct HomeView: View {
     }
 
     private var openButton: some View {
-        Button { pickingFolder = false; importing = true } label: {
+        Button { pick(nil) } label: {
             Text(Strings.openAPdf).onPrimaryInk()
         }
         .buttonStyle(.glassProminent)
@@ -410,101 +440,192 @@ private struct HomeTabs: UIViewRepresentable {
     }
 }
 
-/// Home the first time (and with every recent removed): the logo, dimmed, over what it's
-/// for, Open a PDF in the contrast colour, Scan a document and Try a sample under it, one width,
-/// centred, and the maker's wordmark at the foot (`HomeEmpty`). Home with anything in it has neither.
-private struct FirstRun: View {
-    let open: () -> Void
-    let scan: () -> Void
-    let sample: () -> Void
-    /// The wordmark shows (its room is kept while it doesn't).
-    let signed: Bool
+/// A tool on Home's tiles that works on a document: it's asked for first, and the tool is on as it shows.
+enum HomeTool: String, CaseIterable, Identifiable {
+    case sign, highlight, draw, reduce, word
+
+    var id: String { rawValue }
+
+    var name: String {
+        switch self {
+        case .sign: Strings.sign
+        case .highlight: Strings.highlight
+        case .draw: Strings.draw
+        case .reduce: Strings.reduceFileSize
+        case .word: Strings.exportToWord
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .sign: "signature"
+        case .highlight: "highlighter"
+        case .draw: "pencil.tip.crop.circle"
+        case .reduce: "arrow.down.right.and.arrow.up.left"
+        case .word: "doc.text"
+        }
+    }
+}
+
+extension Color {
+    /// Behind Home's white cards: DAUST's cool grey, the system's grouped background in dark.
+    static let home = Color(uiColor: UIColor { $0.userInterfaceStyle == .dark ? .systemGroupedBackground : ThemeColor.rgb(0xF1F4F8) })
+    /// DAUST's orange, for the one main action, and what's on it (7.0:1).
+    static let daustOrange = Color(uiColor: ThemeColor.rgb(0xED8425))
+    static let onDaustOrange = Color(uiColor: ThemeColor.rgb(0x141A21))
+}
+
+/// Home's cards' corners, the system's own rows' in a grouped list: any less and the list cuts them.
+private let homeCorner: CGFloat = 26
+
+private struct HomeLogo: View {
     @Environment(\.colorScheme) private var scheme
-    @Environment(\.verticalSizeClass) private var vertical
 
     var body: some View {
-        HomeEmpty(signature: true, signed: signed) {
-            // The logo in the text colour at a whisper, smaller on a phone on its side.
-            Image(.brandLogo)
-                .resizable()
-                .aspectRatio(contentMode: .fit)
-                .frame(maxWidth: vertical == .compact ? 160 : 240)
-                .foregroundStyle(Color.primary.opacity(scheme == .dark ? 0.08 : 0.07))
-                .padding(.bottom, vertical == .compact ? 20 : 28)
-                .accessibilityHidden(true)
-            Text(Strings.nothingToRead)
-                .font(.title2.weight(.semibold))
-                .padding(.bottom, 8)
-            Text(Strings.nothingToReadBodyScan)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.bottom, 28)
-            VStack(spacing: 12) {
-                Button(Strings.openAPdf, action: open).buttonStyle(HomeButton(primary: true)).keyboardShortcut("o")
-                Button(Strings.scanDocument, action: scan).buttonStyle(HomeButton(primary: false))
-                Button(Strings.trySample, action: sample).buttonStyle(HomeButton(primary: false))
+        Image(.brandLogo)
+            .resizable()
+            .aspectRatio(contentMode: .fit)
+            .frame(width: 128)
+            .foregroundStyle(scheme == .dark ? .white : Color(uiColor: ThemeColor.rgb(0x153B6A)))
+            .padding(.bottom, 6)
+            .accessibilityLabel(About.maker)
+    }
+}
+
+/// The card that opens a PDF, in the theme colour; with nothing read yet, a sample beside it.
+private struct OpenCard: View {
+    let open: () -> Void
+    let sample: (() -> Void)?
+    @Environment(\.themeColor) private var themeColor
+    @ScaledMetric(relativeTo: .title) private var titleSize = 28
+
+    var body: some View {
+            VStack(alignment: .leading, spacing: 18) {
+                VStack(alignment: .leading, spacing: 6) {
+                    // Saira Bold: the file names itself so.
+                    Text(Strings.openAPdf)
+                        .font(.custom("Saira-Thin", fixedSize: titleSize))
+                        .foregroundStyle(.white)
+                        .accessibilityAddTraits(.isHeader)
+                    Text(Strings.nothingToReadBodyScan)
+                        .font(.subheadline)
+                        .foregroundStyle(.white.opacity(0.8))
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 10) { buttons }
+                    VStack(alignment: .leading, spacing: 10) { buttons }
+                }
             }
+            .padding(20)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(themeColor.map { Color(uiColor: $0.fill) } ?? Color(uiColor: ThemeColor.rgb(0x242424)), in: .rect(cornerRadius: homeCorner))
+    }
+
+    @ViewBuilder private var buttons: some View {
+        Button(action: open) { HStack(spacing: 8) { Image(systemName: "folder"); Text(Strings.openAPdf) } }
+            .buttonStyle(CardButton(main: true))
+            .keyboardShortcut("o")
+        if let sample {
+            Button(Strings.trySample, action: sample).buttonStyle(CardButton(main: false))
+        }
+    }
+}
+
+/// The card's buttons: a capsule, orange for the main one, outlined in white for the other.
+private struct CardButton: ButtonStyle {
+    let main: Bool
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.subheadline.weight(.semibold))
+            .lineLimit(1)
+            .foregroundStyle(main ? Color.onDaustOrange : .white)
+            .padding(.horizontal, 18)
+            .frame(minHeight: 44)
+            .background(main ? Color.daustOrange : .clear, in: .capsule)
+            .overlay { if !main { Capsule().strokeBorder(.white.opacity(0.45), lineWidth: 1) } }
+            .opacity(configuration.isPressed ? 0.8 : 1)
+            .contentShape(.capsule)
+    }
+}
+
+/// A section's name on Home, in the theme colour's accent.
+private struct HomeHeading: View {
+    let text: String
+    init(_ text: String) { self.text = text }
+
+    var body: some View {
+        Text(text).font(.headline).accentInk().textCase(nil)
+    }
+}
+
+/// The tools, a tile each: three across (six on a wide window, two at the largest text sizes).
+private struct ToolTiles: View {
+    let pick: (HomeTool) -> Void
+    let scan: () -> Void
+    @Environment(\.horizontalSizeClass) private var sizeClass
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    var body: some View {
+        let columns = typeSize.isAccessibilitySize ? 2 : sizeClass == .regular ? 6 : 3
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: columns), spacing: 10) {
+            ForEach(HomeTool.allCases) { t in
+                Tile(name: t.name, symbol: t.symbol) { pick(t) }.accessibilityIdentifier("tool-\(t.rawValue)")
+            }
+            Tile(name: Strings.scanDocument, symbol: "doc.viewfinder", action: scan).accessibilityIdentifier("tool-scan")
+        }
+    }
+
+    private struct Tile: View {
+        let name: String
+        let symbol: String
+        let action: () -> Void
+
+        var body: some View {
+            Button(action: action) {
+                VStack(spacing: 8) {
+                    Image(systemName: symbol)
+                        .font(.system(size: 18, weight: .medium))
+                        .accentInk()
+                        .frame(width: 42, height: 42)
+                        .background(Color(.layer02), in: .circle)
+                        .accessibilityHidden(true)
+                    Text(name)
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(Color.primary)
+                        .multilineTextAlignment(.center)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(.horizontal, 6)
+                .padding(.vertical, 16)
+                .frame(maxWidth: .infinity, minHeight: 116, maxHeight: .infinity, alignment: .top)
+                .background(Color(.secondarySystemGroupedBackground), in: .rect(cornerRadius: homeCorner))
+                .overlay { RoundedRectangle(cornerRadius: homeCorner).strokeBorder(Color(.border), lineWidth: 0.5) }
+                .contentShape(.rect(cornerRadius: homeCorner))
+            }
+            // Each tile its own button in the list's one row.
+            .buttonStyle(.plain)
         }
     }
 }
 
 /// An empty tab's words and buttons: one column, 320 points wide at most, centred across and down
 /// in the space it's given (scrolling when that's too short, a phone on its side), its words centred.
-/// With a `signature`, the maker's wordmark under it at the foot, where the column leaves it room
-/// (not on a phone on its side, nor at the largest text sizes); `signed` shows it, its room kept
-/// while it's hidden so the column doesn't move.
 struct HomeEmpty<Content: View>: View {
-    var signature = false
-    var signed = true
     @ViewBuilder let content: Content
-    @State private var column: CGFloat = 0
-
-    /// The wordmark's link and the room under it: its foot 20 points above the safe area.
-    private static var foot: CGFloat { Signature.height + 12 }
 
     var body: some View {
         GeometryReader { space in
-            let foot = signature && column + Self.foot <= space.size.height ? Self.foot : 0
             ScrollView {
-                VStack(spacing: 0) {
-                    VStack(spacing: 0) { content }
-                        .multilineTextAlignment(.center)
-                        .frame(maxWidth: 320)
-                        .padding(.horizontal, 24)
-                        .padding(.vertical, 24)
-                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { column = $0 }
-                        .frame(maxWidth: .infinity, minHeight: space.size.height - foot)
-                    if foot > 0 {
-                        Signature()
-                            .padding(.bottom, 12)
-                            .opacity(signed ? 1 : 0)
-                            .allowsHitTesting(signed)
-                            .accessibilityHidden(!signed)
-                            .animation(.easeOut(duration: 0.2), value: signed)
-                    }
-                }
+                VStack(spacing: 0) { content }
+                    .multilineTextAlignment(.center)
+                    .frame(maxWidth: 320)
+                    .padding(.horizontal, 24)
+                    .padding(.vertical, 24)
+                    .frame(maxWidth: .infinity, minHeight: space.size.height)
             }
         }
-    }
-}
-
-/// DAUST's wordmark, 88 points wide in the text colour, dimmed; it links to the maker. Its link
-/// is 44 points tall.
-private struct Signature: View {
-    static let height: CGFloat = 44
-    @Environment(\.colorScheme) private var scheme
-
-    var body: some View {
-        Link(destination: About.makerURL) {
-            Image(.daustWordmark)
-                .resizable()
-                .aspectRatio(contentMode: .fit)
-                .frame(width: 88)
-                .foregroundStyle(Color.primary.opacity(scheme == .dark ? 0.22 : 0.26))
-                .frame(minWidth: 88, minHeight: Self.height)
-                .contentShape(.rect)
-        }
-        .accessibilityLabel(About.maker)
     }
 }
 

@@ -111,9 +111,10 @@ final class WindowModel {
 
     /// Opens `url`. `animated`: the platform's push, for a tap in the list; a document handed over
     /// (at launch, by Files or "Open in") shows at once.
-    func open(url: URL, page: Int? = nil, offset: Double? = nil, animated: Bool = true) {
+    /// `tool`: the tool it was picked for (Home's tiles), on once it shows.
+    func open(url: URL, page: Int? = nil, offset: Double? = nil, animated: Bool = true, tool: HomeTool? = nil) {
         let a = Attempt(url: url, name: url.deletingPathExtension().lastPathComponent, page: page, offset: offset, animated: animated,
-                        scoped: url.startAccessingSecurityScopedResource(), started: .now)
+                        scoped: url.startAccessingSecurityScopedResource(), started: .now, tool: tool)
         attempt(a, password: nil)
     }
 
@@ -121,7 +122,13 @@ final class WindowModel {
     func open(urls: [URL]) {
         guard let first = urls.first else { return }
         queued = Array(urls.dropFirst())
-        open(url: first, page: 0, animated: false)
+        #if DEBUG
+        // `-ReaderTool sign`: as picked for a Home tile, for checking each without the system's picker.
+        let tool = UserDefaults.standard.string(forKey: "ReaderTool").flatMap(HomeTool.init(rawValue:))
+        #else
+        let tool: HomeTool? = nil
+        #endif
+        open(url: first, page: 0, animated: false, tool: tool)
     }
 
     /// The iPad's tab `tab`'s document (its recent entry `id`), opened at its place.
@@ -252,7 +259,9 @@ final class WindowModel {
             if a.tab == nil, a.replacing == nil, let held = WindowTabs.holding(id) {
                 store.shutdown()
                 if a.scoped { a.url.stopAccessingSecurityScopedResource() }
-                return held.tabs.reveal(held.id)
+                held.tabs.reveal(held.id)
+                if let tool = a.tool { held.tabs.sessions[held.id]?.start(tool) }
+                return
             }
             library.shown(id, locked: password != nil, document: doc, scale: displayScale)
             let scoped = a.scoped, url = a.url
@@ -261,6 +270,7 @@ final class WindowModel {
                                   onPosition: library.positionRecorder(id),
                                   onClose: { if scoped { url.stopAccessingSecurityScopedResource() } })
             wire(s)
+            s.startTool = a.tool
             // Save a Copy's copy, put somewhere and open now: the edits it holds go from the
             // document it replaces (only now: a copy not placed, or not opened, leaves them there).
             if let old = a.replacing, let placed = old.placedCopy, placed == a.url { old.discarding = true }
@@ -424,13 +434,13 @@ extension WindowModel {
     }
 
     /// Try a sample: the app's two-page sample copied into Documents (once; it stays as left), opened.
-    func openSample() {
+    func openSample(tool: HomeTool? = nil) {
         let url = URL.documentsDirectory.appending(path: "Sample.pdf")
         DispatchQueue.global(qos: .userInitiated).async {
             if !FileManager.default.fileExists(atPath: url.path), let source = Bundle.main.url(forResource: "Sample", withExtension: "pdf") {
                 try? FileManager.default.copyItem(at: source, to: url)
             }
-            DispatchQueue.main.async { MainActor.assumeIsolated { self.open(url: url, page: 0) } }
+            DispatchQueue.main.async { MainActor.assumeIsolated { self.open(url: url, page: 0, tool: tool) } }
         }
     }
 
@@ -544,6 +554,8 @@ struct Attempt {
     var camera: Tabs.Camera? = nil
     /// The document it opens in place of (its file reopened: reduced, or a copy put somewhere).
     weak var replacing: ReaderSession? = nil
+    /// The tool it was picked for on Home.
+    var tool: HomeTool? = nil
 }
 
 /// The password prompt's state: what's typed, whether a try is running, and what's wrong.

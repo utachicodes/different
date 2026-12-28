@@ -740,4 +740,5 @@
     <string name="group_orange">Turuncu</string>
     <string name="group_yellow">Sarı</string>
     <string name="group_green">Yeşil</string>
+    <string name="menu_tools">Araçlar</string>
 </resources>

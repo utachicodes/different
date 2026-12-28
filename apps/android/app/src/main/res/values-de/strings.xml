@@ -740,4 +740,5 @@
     <string name="group_orange">Orange</string>
     <string name="group_yellow">Gelb</string>
     <string name="group_green">Grün</string>
+    <string name="menu_tools">Werkzeuge</string>
 </resources>

@@ -34,6 +34,8 @@ struct ReaderApp: App {
 /// and the first frame already has it.
 struct Appearance: UIViewRepresentable {
     static let key = "appearance"
+    /// Light until the person chooses otherwise, as DAUST's own apps are.
+    static let standard = 1
     let choice: Int
 
     func makeUIView(context: Context) -> Hook { Hook() }
@@ -108,7 +110,7 @@ struct WindowRoot: View {
     @SceneStorage(DocumentSidebar.widthKey) private var sidebarAsked = Double(DocumentSidebar.width)
     /// The iPad's tabs, as the core's model saves them.
     @SceneStorage("tabs") private var savedTabs: Data?
-    @AppStorage(Appearance.key) private var appearance = 0
+    @AppStorage(Appearance.key) private var appearance = Appearance.standard
     @AppStorage(ThemeColor.key) private var themeColor: String?
     @Environment(\.scenePhase) private var phase
 

@@ -718,4 +718,5 @@
     <string name="group_orange">橘色</string>
     <string name="group_yellow">黃色</string>
     <string name="group_green">綠色</string>
+    <string name="menu_tools">工具</string>
 </resources>

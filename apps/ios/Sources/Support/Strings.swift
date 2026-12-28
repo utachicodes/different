@@ -1741,4 +1741,6 @@ enum Strings {
     static var groupYellow: String { NSLocalizedString("group-yellow", comment: "") }
     /// All apps, tab group colour.
     static var groupGreen: String { NSLocalizedString("group-green", comment: "") }
+    /// All apps, a menu’s name on the desktop, beside File, Edit and View; on the phones, Home’s heading over its tools.
+    static var menuTools: String { NSLocalizedString("menu-tools", comment: "") }
 }

@@ -122,6 +122,21 @@ final class ReaderSession: Hashable, Identifiable {
         }
     }
 
+    /// The tool the document was picked for on Home, waiting for the reader to show.
+    @ObservationIgnored var startTool: HomeTool?
+
+    /// `tool` on, as its button in the reader turns it on.
+    func start(_ tool: HomeTool) {
+        startTool = nil
+        switch tool {
+        case .sign: sign()
+        case .highlight: if !highlighting { toggleHighlight() }
+        case .draw: draw(true)
+        case .reduce: beginReducing()
+        case .word: export(.word, toFiles: false)
+        }
+    }
+
     /// The signatures, for the page in view.
     func sign() {
         setReadingText(false)

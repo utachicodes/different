@@ -76,7 +76,7 @@ private struct PaneSection: View {
     let pane: SettingsView.Pane
     /// The pane's name over its group: the iPad's detail names it in its bar, so it leaves it out.
     var titled = true
-    @AppStorage(Appearance.key) private var appearance = 0
+    @AppStorage(Appearance.key) private var appearance = Appearance.standard
     @AppStorage(Tiles.darkPagesKey) private var darkPages = false
     @AppStorage("dim-pages") private var dim = false
     @AppStorage("fit-page") private var fitPage = false

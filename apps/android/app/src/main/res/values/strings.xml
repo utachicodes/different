@@ -1413,4 +1413,6 @@
     <string name="group_yellow">Yellow</string>
     <!-- All apps, tab group colour. -->
     <string name="group_green">Green</string>
+    <!-- All apps, a menu’s name on the desktop, beside File, Edit and View; on the phones, Home’s heading over its tools. -->
+    <string name="menu_tools">Tools</string>
 </resources>

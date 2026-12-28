@@ -5183,7 +5183,7 @@ synctex-confirm-open = Open in editor
 start-from-images = From images…
 # The toolbar’s ⋯ menu and All commands: opens the panel of every PDF tool, by what each is for.
 all-tools = All tools…
-# A menu’s name, beside File, Edit and View.
+# All apps, a menu’s name on the desktop, beside File, Edit and View; on the phones, Home’s heading over its tools.
 menu-tools = Tools
 # A heading in All tools and the Tools menu: merge, split, crop, number and the like.
 tools-organize = Organize

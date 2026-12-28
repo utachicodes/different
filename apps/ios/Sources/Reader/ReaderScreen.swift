@@ -108,6 +108,13 @@ struct ReaderScreen: View {
             .onChange(of: ObjectIdentifier(session)) {
                 (asking, renaming, pagesShown, readingPanelShown, contentsShown, exportShown, goToText) = (false, false, false, false, false, false, "")
             }
+            // Picked for a tool on Home: on once the pages are here (a sheet asked for while the reader is still
+            // being pushed doesn't come).
+            .task(id: ObjectIdentifier(session)) {
+                guard session.startTool != nil else { return }
+                try? await Task.sleep(for: .milliseconds(600))
+                if !Task.isCancelled, let tool = session.startTool { session.start(tool) }
+            }
             // The iPad's screen goes on from tab to tab: only a nudge of the same document's counts.
             .onChange(of: Nudge(session: ObjectIdentifier(session), nudge: session.readingSizeNudge)) { old, n in
                 guard old.session == n.session else { return }

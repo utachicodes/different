@@ -26,6 +26,11 @@ targets:
         buildPhase: resources
       - path: ../desktop/assets/DancingScript-OFL.txt
         buildPhase: resources
+      # Home's heading, the desktop start screen's face.
+      - path: ../desktop/assets/fonts/Saira-Bold.ttf
+        buildPhase: resources
+      - path: ../desktop/assets/fonts/Saira-OFL.txt
+        buildPhase: resources
       # Try a sample's document (scripts/mobile-sample.sh).
       - path: ../sample/Sample.pdf
         buildPhase: resources
