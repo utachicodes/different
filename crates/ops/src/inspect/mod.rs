@@ -49,7 +49,7 @@ pub struct Inspector {
     dests: OnceLock<HashMap<Vec<u8>, Dest>>,
     dest_tree: OnceLock<Option<annots::DestRoot>>,
     dest_nodes: RwLock<HashMap<ObjRef, Arc<annots::CachedNode>>>,
-    dest_anomaly: AtomicBool,
+    dest_irregular: AtomicBool,
     dest_memo: RwLock<annots::DestMemo>,
     dest_fallback: OnceLock<annots::FallbackMap>,
     password: bool,
@@ -220,7 +220,7 @@ impl Inspector {
         let _ = pages.get(0);
         pages.settle();
         let page_ids = pdf.pages().iter().enumerate().filter_map(|(i, p)| p.raw().obj_id().map(|id| (id, i))).collect();
-        Ok(Self { pdf: Arc::new(pdf), bytes, page_ids, dests: OnceLock::new(), dest_tree: OnceLock::new(), dest_nodes: RwLock::new(HashMap::new()), dest_anomaly: AtomicBool::new(false), dest_memo: RwLock::new(HashMap::new()), dest_fallback: OnceLock::new(), password: password.is_some_and(|p| !p.is_empty()), ocg_visibility: None })
+        Ok(Self { pdf: Arc::new(pdf), bytes, page_ids, dests: OnceLock::new(), dest_tree: OnceLock::new(), dest_nodes: RwLock::new(HashMap::new()), dest_irregular: AtomicBool::new(false), dest_memo: RwLock::new(HashMap::new()), dest_fallback: OnceLock::new(), password: password.is_some_and(|p| !p.is_empty()), ocg_visibility: None })
     }
 
     /// The parsed PDF shared by this inspector (for opening a `reader_core::Document` without
@@ -235,7 +235,7 @@ impl Inspector {
     pub fn from_engine(pdf: Arc<Pdf>) -> Self {
         let bytes = Arc::new(Bytes::Shared(pdf.data().clone()));
         let page_ids = pdf.pages().iter().enumerate().filter_map(|(i, p)| p.raw().obj_id().map(|id| (id, i))).collect();
-        Self { pdf, bytes, page_ids, dests: OnceLock::new(), dest_tree: OnceLock::new(), dest_nodes: RwLock::new(HashMap::new()), dest_anomaly: AtomicBool::new(false), dest_memo: RwLock::new(HashMap::new()), dest_fallback: OnceLock::new(), password: false, ocg_visibility: None }
+        Self { pdf, bytes, page_ids, dests: OnceLock::new(), dest_tree: OnceLock::new(), dest_nodes: RwLock::new(HashMap::new()), dest_irregular: AtomicBool::new(false), dest_memo: RwLock::new(HashMap::new()), dest_fallback: OnceLock::new(), password: false, ocg_visibility: None }
     }
 
     /// Reading an open `reader_core::Document` with its current layer visibility: edits and

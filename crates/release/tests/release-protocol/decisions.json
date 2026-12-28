@@ -218,7 +218,7 @@
         "reason": "update",
         "version": "2.4.0",
         "distribution": "brew",
-        "command": "brew upgrade --cask anomalyco/tap/example",
+        "command": "brew upgrade --cask daust/tap/example",
         "notes_url": "https://utachicodes.github.io/example/releases/2.4.0"
       }
     },
@@ -427,7 +427,7 @@
         "reason": "update",
         "version": "2.3.8",
         "distribution": "brew",
-        "command": "brew upgrade --cask anomalyco/tap/example",
+        "command": "brew upgrade --cask daust/tap/example",
         "notes_url": "https://utachicodes.github.io/example/releases/2.3.8"
       }
     },
@@ -572,7 +572,7 @@
         "reason": "switch",
         "version": "2.4.0",
         "distribution": "brew",
-        "command": "brew upgrade --cask anomalyco/tap/example",
+        "command": "brew upgrade --cask daust/tap/example",
         "notes_url": "https://utachicodes.github.io/example/releases/2.4.0"
       }
     },

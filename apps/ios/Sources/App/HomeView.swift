@@ -410,7 +410,7 @@ private struct HomeTabs: UIViewRepresentable {
     }
 }
 
-/// Home the first time (and with every recent removed): the app icon's stroke, dimmed, over what it's
+/// Home the first time (and with every recent removed): the logo, dimmed, over what it's
 /// for, Open a PDF in the contrast colour, Scan a document and Try a sample under it, one width,
 /// centred, and the maker's wordmark at the foot (`HomeEmpty`). Home with anything in it has neither.
 private struct FirstRun: View {
@@ -424,8 +424,8 @@ private struct FirstRun: View {
 
     var body: some View {
         HomeEmpty(signature: true, signed: signed) {
-            // The app icon's stroke in the text colour at a whisper, smaller on a phone on its side.
-            Image(.brandStroke)
+            // The logo in the text colour at a whisper, smaller on a phone on its side.
+            Image(.brandLogo)
                 .resizable()
                 .aspectRatio(contentMode: .fit)
                 .frame(maxWidth: vertical == .compact ? 160 : 240)
@@ -488,7 +488,7 @@ struct HomeEmpty<Content: View>: View {
     }
 }
 
-/// Anomaly's wordmark, 64 points wide in the text colour, dimmed; it links to the maker. Its link
+/// DAUST's wordmark, 88 points wide in the text colour, dimmed; it links to the maker. Its link
 /// is 44 points tall.
 private struct Signature: View {
     static let height: CGFloat = 44
@@ -496,10 +496,10 @@ private struct Signature: View {
 
     var body: some View {
         Link(destination: About.makerURL) {
-            Image(.anomalyWordmark)
+            Image(.daustWordmark)
                 .resizable()
                 .aspectRatio(contentMode: .fit)
-                .frame(width: 64)
+                .frame(width: 88)
                 .foregroundStyle(Color.primary.opacity(scheme == .dark ? 0.22 : 0.26))
                 .frame(minWidth: 88, minHeight: Self.height)
                 .contentShape(.rect)

@@ -10,6 +10,7 @@ pub mod agents;
 #[path = "off/agents.rs"]
 pub mod agents;
 pub mod app;
+pub mod appearance;
 #[cfg(feature = "scanner")]
 pub mod scan;
 #[cfg(not(feature = "scanner"))]
@@ -163,7 +164,7 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
     #[cfg(target_arch = "wasm32")]
     edit::sign::graph::position(s,cx);
     launch::mark("app.view.first");
-    let dark = cx.system_dark();
+    let dark = crate::appearance::dark(cx.system_dark());
     let insets = cx.chrome_insets();
     // The strip's width matters only while the tabs can't all have their full width.
     let fits = chrome::full_strip_w(s.tabs.len());
@@ -384,6 +385,13 @@ pub(crate) fn quit_session_and_update(s: &mut App, run_updater: impl FnOnce(bool
     }
 }
 
+/// Saira, DAUST's display face, for the start screen's heading: its Latin letters in bold (others fall
+/// back to the interface's face). The browser build leaves its bytes out of app_bg.wasm and falls back.
+#[cfg(not(target_arch = "wasm32"))]
+const FONTS: &[&[u8]] = &[include_bytes!("../assets/fonts/Saira-Bold.ttf")];
+#[cfg(target_arch = "wasm32")]
+const FONTS: &[&[u8]] = &[];
+
 /// A Rune app over this window's state with no window: Rune's headless runtime drives `view` and
 /// every hook exactly as the window does, without a compositor, a titlebar or a GPU warm-up. The
 /// runtime owns the app on its own thread (a `Runtime` is not `Send`).
@@ -394,6 +402,7 @@ pub fn build_headless_app(size: (f32, f32)) -> rune::App<app::App> {
         // The page's keys without modifiers, once the focused control passed them on (keymap.rs).
         on_key: Some(keymap::after),
         min_size: Some((480.0, 360.0)),
+        fonts: FONTS,
         ..AppSpec::new(brand::NAME, size, app::init_headless, view)
     };
     rune::App::new(spec)
@@ -530,6 +539,7 @@ pub fn run() {
         // The page's keys without modifiers, once the focused control passed them on (keymap.rs).
         on_key: Some(keymap::after),
         min_size: Some((480.0, 360.0)),
+        fonts: FONTS,
         ..AppSpec::new(brand::NAME, boot::window_size(), app::init, view)
     };
     // The tabs sit in the titlebar band, the traffic lights centred on them.

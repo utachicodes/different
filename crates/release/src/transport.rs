@@ -3,7 +3,7 @@
 //! Windows (`ocr_models.rs`): the app carries no HTTP or TLS stack of its own, and nothing here
 //! trusts the transport beyond HTTPS: every byte is checked against the manifest's size and
 //! SHA-256 before it's used, and the platform's signature check follows. Hex's transport
-//! (`anomalyco/hex` `src/updater/transport.rs`) does the same over its own client. Requests carry
+//! (Hex's `src/updater/transport.rs`) does the same over its own client. Requests carry
 //! nothing about the install beyond `User-Agent: <app>/<channel>/<version>`.
 
 use std::fs;

@@ -504,9 +504,9 @@ private fun Home() {
 private fun FirstRun(offerDefault: Boolean, open: () -> Unit, scan: () -> Unit, sample: () -> Unit, onSetUp: () -> Unit, onCloseOffer: () -> Unit) {
     val t = LocalTokens.current
     val context = LocalContext.current
-    // Only here, with nothing at all to list (the first start, every recent removed): the app's stroke over the words and
+    // Only here, with nothing at all to list (the first start, every recent removed): the logo over the words and
     // the maker's wordmark at the foot, both the text's ink dimmed (the desktop's), never the theme colour. A short window
-    // (a phone on its side) has a smaller stroke and no wordmark, as the keyboard up has none: nothing crowds the buttons.
+    // (a phone on its side) has a smaller logo and no wordmark, as the keyboard up has none: nothing crowds the buttons.
     val dark = t.bgBase.luminance() < 0.5f
     val tall = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.height.toDp() } >= 560.dp
     val maker = stringResource(R.string.maker)
@@ -514,8 +514,8 @@ private fun FirstRun(offerDefault: Boolean, open: () -> Unit, scan: () -> Unit, 
     Column(Modifier.fillMaxSize()) {
         EmptyBlock(Modifier.weight(1f)) {
             Icon(
-                painterResource(R.drawable.ic_brand_stroke), null,
-                Modifier.widthIn(max = if (tall) 240.dp else 160.dp).fillMaxWidth().aspectRatio(270f / 36f),
+                painterResource(R.drawable.ic_brand_logo), null,
+                Modifier.widthIn(max = if (tall) 240.dp else 160.dp).fillMaxWidth().aspectRatio(1619f / 295f),
                 tint = t.text.copy(alpha = if (dark) 0.08f else 0.07f),
             )
             Spacer(Modifier.height(28.dp))
@@ -538,7 +538,7 @@ private fun FirstRun(offerDefault: Boolean, open: () -> Unit, scan: () -> Unit, 
                     }
                     .semantics { contentDescription = maker }.padding(horizontal = 8.dp, vertical = 10.dp),
             ) {
-                Icon(painterResource(R.drawable.ic_anomaly_wordmark), null, Modifier.size(64.dp, 28.dp), tint = t.text.copy(alpha = if (dark) 0.22f else 0.26f))
+                Icon(painterResource(R.drawable.ic_daust_wordmark), null, Modifier.size(88.dp, 16.dp), tint = t.text.copy(alpha = if (dark) 0.22f else 0.26f))
             }
         }
         if (offerDefault) {

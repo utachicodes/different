@@ -1,7 +1,7 @@
-//! `update`: replaces this CLI with its channel's release from Anomaly's release service, verified
+//! `update`: replaces this CLI with its channel's release from DAUST's release service, verified
 //! as the app's updater verifies its own (`reader_release::cli`): the release key's signature over
 //! the release's checksums, the download's SHA-256, and the platform's code signature (macOS:
-//! Anomaly's notarized Developer ID; Windows: Anomaly's Authenticode). Only an install this user
+//! DAUST's notarized Developer ID; Windows: DAUST's Authenticode). Only an install this user
 //! may replace in place is replaced; one a package manager put there (a link, Homebrew's, Nix's,
 //! a package's in `/usr/bin`) says how to update it instead. Never an `mcp` tool or a `batch` job:
 //! what a document or a prompt asks for must not replace the program.

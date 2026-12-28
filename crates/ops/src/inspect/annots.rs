@@ -384,7 +384,7 @@ impl Inspector {
                     tree_entries.push((k, v));
                 });
                 if unordered {
-                    self.mark_dest_anomaly();
+                    self.mark_dest_irregular();
                 }
             }
             if let Some(d) = cat.get::<Dict<'_>>(b"Dests") {
@@ -522,14 +522,14 @@ impl Inspector {
 
     fn named_dest_uncached(&self, key: &[u8], named_depth: usize, visiting: &mut HashSet<Vec<u8>>) -> Resolved {
         let mut memo_full = false;
-        if !self.dest_anomaly.load(Ordering::Acquire) {
+        if !self.dest_irregular.load(Ordering::Acquire) {
             let hit = {
                 let memo = self.dest_memo.read().unwrap();
-                let hit = if self.dest_anomaly.load(Ordering::Acquire) { None } else { memo.get(key).cloned() };
+                let hit = if self.dest_irregular.load(Ordering::Acquire) { None } else { memo.get(key).cloned() };
                 memo_full = memo.len() >= DEST_MEMO_MAX;
                 hit
             };
-            if !self.dest_anomaly.load(Ordering::Acquire)
+            if !self.dest_irregular.load(Ordering::Acquire)
                 && let Some((dest, hops)) = hit
             {
                 return if named_depth + usize::from(hops) <= MAX_NAMED_DEPTH {
@@ -551,12 +551,12 @@ impl Inspector {
         }
         if let Some(dest) = out.dest.clone()
             && !out.truncated
-            && !self.dest_anomaly.load(Ordering::Acquire)
+            && !self.dest_irregular.load(Ordering::Acquire)
             && key.len() <= DEST_MEMO_MAX_KEY
             && !memo_full
         {
             let mut memo = self.dest_memo.write().unwrap();
-            if !self.dest_anomaly.load(Ordering::Acquire) && memo.len() < DEST_MEMO_MAX {
+            if !self.dest_irregular.load(Ordering::Acquire) && memo.len() < DEST_MEMO_MAX {
                 memo.insert(key.to_vec(), (dest, out.hops));
             }
         }
@@ -572,25 +572,25 @@ impl Inspector {
     }
 
     fn named_tree_lookup(&self, key: &[u8], named_depth: usize, visiting: &mut HashSet<Vec<u8>>) -> Resolved {
-        if !self.dest_anomaly.load(Ordering::Acquire) {
+        if !self.dest_irregular.load(Ordering::Acquire) {
             let root = self.dest_root();
-            if !self.dest_anomaly.load(Ordering::Acquire) {
+            if !self.dest_irregular.load(Ordering::Acquire) {
                 let Some(root) = root else { return Resolved::none() };
                 let mut seen = HashSet::new();
                 match self.lookup_cached(&root.node, root.id, key, 0, &mut seen) {
                     TreeLookup::Found(v) => {
                         let res = self.dest_of_owned(&v, 0, named_depth, visiting);
-                        if !self.dest_anomaly.load(Ordering::Acquire) {
+                        if !self.dest_irregular.load(Ordering::Acquire) {
                             return res;
                         }
                     }
                     TreeLookup::Miss => {
-                        if !self.dest_anomaly.load(Ordering::Acquire) {
+                        if !self.dest_irregular.load(Ordering::Acquire) {
                             return Resolved::none();
                         }
                     }
                     TreeLookup::Fallback => {
-                        self.mark_dest_anomaly();
+                        self.mark_dest_irregular();
                     }
                 }
             }
@@ -692,7 +692,7 @@ impl Inspector {
         let names = dict.get::<Array<'_>>(b"Names").map(|arr| self.parse_leaf(&arr, limits.as_ref(), limits_ok));
         let kids = dict.get::<Array<'_>>(b"Kids").map(|arr| self.parse_kids(&arr, dict.obj_id(), limits.as_ref(), limits_ok));
         if !limits_ok || (names.is_some() && kids.is_some()) {
-            self.mark_dest_anomaly();
+            self.mark_dest_irregular();
         }
         CachedNode { names, kids }
     }
@@ -717,7 +717,7 @@ impl Inspector {
             ordered = false;
         }
         if !ordered {
-            self.mark_dest_anomaly();
+            self.mark_dest_irregular();
         }
         Leaf { entries, ordered }
     }
@@ -729,24 +729,24 @@ impl Inspector {
             let (dict, id) = match item {
                 MaybeRef::Ref(r) => {
                     if node_id.is_some_and(|id| id == ObjectIdentifier::from(r)) {
-                        self.mark_dest_anomaly();
+                        self.mark_dest_irregular();
                         return KidList { kids, ordered: false };
                     }
                     match self.pdf.xref().get::<Dict<'_>>(r.into()) {
                         Some(d) => (d, r),
                         None => {
-                            self.mark_dest_anomaly();
+                            self.mark_dest_irregular();
                             ordered = false;
                             break;
                         }
                     }
                 }
                 MaybeRef::NotRef(Object::Dict(_)) => {
-                    self.mark_dest_anomaly();
+                    self.mark_dest_irregular();
                     return KidList { kids, ordered: false };
                 }
                 _ => {
-                    self.mark_dest_anomaly();
+                    self.mark_dest_irregular();
                     ordered = false;
                     break;
                 }
@@ -755,7 +755,7 @@ impl Inspector {
                 match self.parse_limits(&dict) {
                     Some(limits) => Some(limits),
                     None => {
-                        self.mark_dest_anomaly();
+                        self.mark_dest_irregular();
                         ordered = false;
                         None
                     }
@@ -796,13 +796,13 @@ impl Inspector {
             }
         }
         if !ordered {
-            self.mark_dest_anomaly();
+            self.mark_dest_irregular();
         }
         KidList { kids, ordered }
     }
 
-    fn mark_dest_anomaly(&self) {
-        if !self.dest_anomaly.swap(true, Ordering::AcqRel) {
+    fn mark_dest_irregular(&self) {
+        if !self.dest_irregular.swap(true, Ordering::AcqRel) {
             *self.dest_nodes.write().unwrap() = HashMap::new();
             *self.dest_memo.write().unwrap() = HashMap::new();
         }
@@ -811,19 +811,19 @@ impl Inspector {
     fn cached_node(&self, id: ObjRef) -> Option<Arc<CachedNode>> {
         {
             let nodes = self.dest_nodes.read().unwrap();
-            if !self.dest_anomaly.load(Ordering::Acquire)
+            if !self.dest_irregular.load(Ordering::Acquire)
                 && let Some(node) = nodes.get(&id)
             {
                 return Some(node.clone());
             }
         }
-        if self.dest_anomaly.load(Ordering::Acquire) {
+        if self.dest_irregular.load(Ordering::Acquire) {
             return None;
         }
         let dict = self.pdf.xref().get::<Dict<'_>>(id.into())?;
         let node = Arc::new(self.parse_node(&dict));
         let mut nodes = self.dest_nodes.write().unwrap();
-        if self.dest_anomaly.load(Ordering::Acquire) {
+        if self.dest_irregular.load(Ordering::Acquire) {
             return Some(node);
         }
         Some(nodes.entry(id).or_insert(node).clone())
@@ -1366,7 +1366,7 @@ mod tests {
         assert_eq!(link_dest(&ins, 0).unwrap().fit, "FitH");
         assert_eq!(link_dest(&ins, 1).unwrap().fit, "FitR");
         assert!(link_dest(&ins, 2).is_none());
-        assert!(!ins.dest_anomaly.load(Ordering::Acquire));
+        assert!(!ins.dest_irregular.load(Ordering::Acquire));
         assert!(ins.dest_fallback.get().is_none());
         assert!(!ins.dest_nodes.read().unwrap().is_empty());
         {
@@ -1379,7 +1379,7 @@ mod tests {
             let r = resolve(&ins, b"missing");
             assert!(r.dest.is_none() && !r.truncated);
         }
-        assert!(!ins.dest_anomaly.load(Ordering::Acquire));
+        assert!(!ins.dest_irregular.load(Ordering::Acquire));
         assert!(ins.dest_fallback.get().is_none());
 
         // Building the whole map once does not disturb the ordered cache, and later lookups
@@ -1390,7 +1390,7 @@ mod tests {
         assert_eq!(resolve(&ins, b"a").dest.unwrap().fit, "FitH");
         assert!(resolve(&ins, b"missing").dest.is_none());
         assert_eq!(ins.dest_memo.read().unwrap().len(), memo_len);
-        assert!(!ins.dest_anomaly.load(Ordering::Acquire));
+        assert!(!ins.dest_irregular.load(Ordering::Acquire));
     }
 
     #[test]
@@ -1398,7 +1398,7 @@ mod tests {
         let extra = vec!["<< /Names [(b) [3 0 R /Fit] (a) [3 0 R /FitH 50]] >>".into()];
         let ins = dest_doc("/Names << /Dests 4 0 R >>", &["a"], &extra);
         assert_eq!(link_dest(&ins, 0).unwrap().fit, "FitH");
-        assert!(ins.dest_anomaly.load(Ordering::Acquire));
+        assert!(ins.dest_irregular.load(Ordering::Acquire));
         assert!(ins.dest_nodes.read().unwrap().is_empty());
         assert!(ins.dest_memo.read().unwrap().is_empty());
         let map = ins.dest_fallback.get().expect("fallback map");
@@ -1427,7 +1427,7 @@ mod tests {
         let ins = dest_doc("/Names << /Dests 4 0 R >>", &["huge"], &extra);
         let dest = link_dest(&ins, 0).unwrap();
         assert_eq!((dest.page, dest.fit.as_str()), (Some(1), "FitR"));
-        assert!(ins.dest_anomaly.load(Ordering::Acquire));
+        assert!(ins.dest_irregular.load(Ordering::Acquire));
         let map = ins.dest_fallback.get().unwrap();
         match map.get(b"huge".as_slice()).unwrap() {
             FallbackVals::One(OwnedVal::Array(elems)) => {
@@ -1443,7 +1443,7 @@ mod tests {
         // An ordered tree uses the same capped representation.
         let extra = vec![format!("<< /Names [(huge) {huge}] >>")];
         let ordered = dest_doc("/Names << /Dests 4 0 R >>", &["huge"], &extra);
-        assert!(!ordered.dest_anomaly.load(Ordering::Acquire));
+        assert!(!ordered.dest_irregular.load(Ordering::Acquire));
         let dest = link_dest(&ordered, 0).unwrap();
         assert_eq!((dest.page, dest.fit.as_str()), (Some(1), "FitR"));
     }
@@ -1519,9 +1519,9 @@ mod tests {
                 });
             }
         });
-        assert!(!ordered.dest_anomaly.load(Ordering::Acquire));
+        assert!(!ordered.dest_irregular.load(Ordering::Acquire));
         assert!(ordered.dest_fallback.get().is_none());
-        assert!(anomalous.dest_anomaly.load(Ordering::Acquire));
+        assert!(anomalous.dest_irregular.load(Ordering::Acquire));
         assert!(anomalous.dest_nodes.read().unwrap().is_empty());
     }
 

@@ -391,7 +391,7 @@ private fun SwitchRow(title: String, about: String?, checked: Boolean, onChange:
 }
 
 /**
- * The theme colour: Black and white (the main button's colour without one), then Verdigris and msg-bot's palette, a 48 dp
+ * The theme colour: Black and white (the main button's colour without one), then DAUST navy and msg-bot's palette, a 48 dp
  * swatch each, the one chosen ringed in the text colour. Applies at once, every screen with it.
  */
 @OptIn(ExperimentalLayoutApi::class)

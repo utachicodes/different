@@ -222,7 +222,7 @@ fn appearance(s: &App, k: &Kit) -> El {
         .build(crate::chrome::switch_kit(k.dark))
         .key("dark-pages-switch");
     let pages = setting(k, "dark-pages", t::dark_pages_default(), Some(t::mobile_dark_pages_about()), Some(switch));
-    section(k, "appearance", None, vec![crate::theme_color::setting(k), tab_position(s, k), pages])
+    section(k, "appearance", None, vec![crate::appearance::setting(k), crate::theme_color::setting(k), tab_position(s, k), pages])
 }
 
 /// The settings file: where it is, Show, Import… and Export…, and under it what in the file is

@@ -4,7 +4,7 @@ version = "0.1.0"
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
-description = "The client side of Anomaly's release service: the protocol's rules, HTTPS through the system's curl, the release key's signature, and replacing an installed CLI with a verified release."
+description = "The client side of DAUST's release service: the protocol's rules, HTTPS through the system's curl, the release key's signature, and replacing an installed CLI with a verified release."
 
 [lib]
 doctest = false
@@ -23,5 +23,5 @@ tracing = "0.1.44"
 libc = "0.2"
 
 [target.'cfg(windows)'.dependencies]
-# Anomaly's Authenticode signature on a Windows CLI (cli/windows.rs).
+# DAUST's Authenticode signature on a Windows CLI (cli/windows.rs).
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security_Cryptography", "Win32_Security_Cryptography_Catalog", "Win32_Security_Cryptography_Sip", "Win32_Security_WinTrust"] }

@@ -1950,7 +1950,7 @@ mod tests {
             let mut rt = rune::Runtime::new(
                 s,
                 |s: &App, cx: &mut rune::Cx<App>| {
-                    let dark = cx.system_dark();
+                    let dark = crate::appearance::dark(cx.system_dark());
                     rune::col().w_full().h_full().child(pane(s, crate::chrome::kit(dark), dark, None))
                 },
                 (1180.0, 860.0),

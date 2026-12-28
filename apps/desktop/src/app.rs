@@ -454,6 +454,7 @@ pub fn apply_smooth_scroll(s: &mut App) {
 pub fn apply_config(s: &mut App, agents: [bool; 2]) {
     crate::i18n::reread();
     crate::theme_color::reread();
+    crate::appearance::reread();
     s.apply_page_theme_default();
     crate::reading::reread(s);
     crate::js::reread(s);

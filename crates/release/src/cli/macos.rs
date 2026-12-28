@@ -1,13 +1,14 @@
-//! macOS: a release's CLI is Anomaly's when its code signature satisfies Anomaly's Developer ID
+//! macOS: a release's CLI is DAUST's when its code signature satisfies DAUST's Developer ID
 //! requirement for `<id>.cli`, Gatekeeper finds it notarized, and it runs natively on this Mac.
 
 use std::path::Path;
 use std::process::{Command, Stdio};
 
-/// Anomaly's Apple team, whose Developer ID signs the releases.
-pub const TEAM: &str = "5NZ4Q7NXJ4";
+/// DAUST's Apple team, whose Developer ID signs the releases. Not enrolled yet: a real team id is ten
+/// letters and digits, so this matches no certificate and every update is refused until it's set.
+pub const TEAM: &str = "DAUST-TEAM-UNSET";
 
-/// A Developer ID application from Anomaly's team, with `identifier`.
+/// A Developer ID application from DAUST's team, with `identifier`.
 pub fn requirement(identifier: &str) -> String {
     format!("anchor apple generic and identifier \"{identifier}\" and certificate 1[field.1.2.840.113635.100.6.2.6] exists and certificate leaf[field.1.2.840.113635.100.6.1.13] exists and certificate leaf[subject.OU] = \"{TEAM}\"")
 }
@@ -15,7 +16,7 @@ pub fn requirement(identifier: &str) -> String {
 /// Whether `binary`'s signature is intact and satisfies `requirement`.
 pub fn signed(binary: &Path, requirement: &str) -> Result<(), String> {
     let out = Command::new("/usr/bin/codesign").args(["--verify", "--strict"]).arg(format!("-R={requirement}")).arg(binary).stdin(Stdio::null()).output().map_err(|e| format!("can't run codesign: {e}"))?;
-    if out.status.success() { Ok(()) } else { Err(format!("its code signature isn't Anomaly's Developer ID: {}", String::from_utf8_lossy(&out.stderr).trim())) }
+    if out.status.success() { Ok(()) } else { Err(format!("its code signature isn't DAUST's Developer ID: {}", String::from_utf8_lossy(&out.stderr).trim())) }
 }
 
 /// Whether Gatekeeper finds `binary` notarized. codesign's `notarized` clause needs a stapled
@@ -60,10 +61,10 @@ pub fn verify(binary: &Path, identifier: &str) -> Result<(), String> {
 mod tests {
     use super::*;
 
-    /// Only Anomaly's Developer ID with the CLI's identifier, notarized and native, passes (a
+    /// Only DAUST's Developer ID with the CLI's identifier, notarized and native, passes (a
     /// security check: a CLI signed by anyone else, or ad hoc, never installs).
     #[test]
-    fn only_anomalys_notarized_cli_passes() {
+    fn only_dausts_notarized_cli_passes() {
         let dir = std::env::temp_dir().join(format!("reader-release-macos-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();

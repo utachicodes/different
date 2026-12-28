@@ -627,7 +627,7 @@ mod tests {
             let mut rt = rune::Runtime::new(
                 sidebar_app(4),
                 |s: &App, cx: &mut rune::Cx<App>| {
-                    let dark = cx.system_dark();
+                    let dark = crate::appearance::dark(cx.system_dark());
                     let k = crate::chrome::kit(dark);
                     rune::col().w_full().h_full().child(crate::edit::sidebar(s, k, dark, None, crate::chrome::SIDEBAR_W))
                 },
@@ -700,7 +700,7 @@ mod tests {
     #[test]
     fn sidebar_insert_button_clears_scroll_bar() {
         fn view_dir(s: &App, cx: &mut rune::Cx<App>, dir: rune::Direction) -> El {
-            let dark = cx.system_dark();
+            let dark = crate::appearance::dark(cx.system_dark());
             let k = crate::chrome::kit(dark);
             let sz = cx.window_size();
             rune::col()

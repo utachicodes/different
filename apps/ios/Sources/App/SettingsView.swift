@@ -234,7 +234,7 @@ private struct PaneSection: View {
     }
 }
 
-/// The theme colour: Black and white (the main button's colour without one), then Verdigris and msg-bot's palette, a 44 pt
+/// The theme colour: Black and white (the main button's colour without one), then DAUST navy and msg-bot's palette, a 44 pt
 /// swatch each, the one chosen ringed in the text colour. It applies at once, through the window's root.
 private struct ThemeColorRow: View {
     @AppStorage(ThemeColor.key) private var chosen: String?

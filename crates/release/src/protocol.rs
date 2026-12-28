@@ -1,6 +1,6 @@
-//! The client rules of the Anomaly release protocol (`anomalyco/release`, `docs/protocol.md`,
+//! The client rules of the DAUST release protocol (`docs/protocol.md`,
 //! schema 1) as pure functions: lenient manifest parsing and the update decision. Hex's
-//! (`anomalyco/hex` `src/updater/protocol.rs`), unchanged but for its tests' paths. Versions are
+//! (Hex's `src/updater/protocol.rs`), unchanged but for its tests' paths. Versions are
 //! never compared: the channel's current release is the build to run. `tests/release-protocol`
 //! holds the service's shared test vectors (Hex's copy at 35047c8), which these must reproduce.
 

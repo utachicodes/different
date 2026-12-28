@@ -39,13 +39,13 @@
 <script src="./notice.js"></script>
 <style>
 :root {
-  color-scheme: light dark; --bg: #fbfbfa; --ink: #18181b; --dim: #52525b; --accent: #0a7659; --track: rgba(0, 0, 0, .11);
-  --card: #ffffff; --line: rgba(0, 0, 0, .09); --theme: #218467; --scrim: rgba(24, 24, 27, .14)
+  color-scheme: light dark; --bg: #fbfbfa; --ink: #18181b; --dim: #52525b; --accent: #153b6a; --track: rgba(0, 0, 0, .11);
+  --card: #ffffff; --line: rgba(0, 0, 0, .09); --theme: #153b6a; --scrim: rgba(24, 24, 27, .14)
 }
 @media (prefers-color-scheme: dark) {
   :root {
-    --bg: #0a0a0a; --ink: #f3f3f1; --dim: #a1a1aa; --accent: #3fcfa4; --track: rgba(255, 255, 255, .13);
-    --card: #161618; --line: rgba(255, 255, 255, .1); --theme: #006f53; --scrim: rgba(0, 0, 0, .55)
+    --bg: #0a0a0a; --ink: #f3f3f1; --dim: #a1a1aa; --accent: #5b89c0; --track: rgba(255, 255, 255, .13);
+    --card: #161618; --line: rgba(255, 255, 255, .1); --theme: #1d4a82; --scrim: rgba(0, 0, 0, .55)
   }
 }
 html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; overscroll-behavior: none; touch-action: none; background: var(--bg) }
@@ -103,7 +103,7 @@ html.notice #notice { display: grid }
   box-shadow: 0 1px 2px rgba(0, 0, 0, .05), 0 16px 40px -16px rgba(0, 0, 0, .28);
 }
 /* The icon's ink stroke (apps/desktop/assets/icon), in the text's colour. */
-#notice-card svg { display: block; width: 48px; height: 8px; margin-bottom: 18px; color: var(--ink) }
+#notice-card svg { display: block; width: 110px; height: 20px; margin-bottom: 18px; color: var(--ink) }
 #notice-card h1 { margin: 0 0 10px; font-size: 18px; line-height: 24px; font-weight: 600; letter-spacing: -.01em }
 #notice-card p { margin: 0 0 10px; font-size: 14px; line-height: 21px }
 #notice-card p.fine { margin: 14px 0 0; font-size: 12px; line-height: 18px; color: var(--dim) }
@@ -162,10 +162,10 @@ html.notice #notice { display: grid }
 </div>
 <div id="notice" role="dialog" aria-modal="true" aria-labelledby="notice-title" aria-describedby="notice-body">
   <div id="notice-card">
-    <svg viewBox="8 80 282 46" aria-hidden="true"><path d="M18 104 C60 84 140 82 214 88 C246 90 270 94 284 99 C262 101 236 101 210 103 C150 107 90 112 26 120 C16 121 12 110 18 104Z" fill="currentColor" stroke="currentColor" stroke-width="7" stroke-linejoin="round"/></svg>
+    <svg viewBox="0 0 1619 295" aria-hidden="true"><path d="M0 79 60.5 0H192.2Q300.1 0 355.4 81.6L394.9 29Q450.2 -36.9 502.8 29L579.2 123.7V0H668.7V158Q666 208 718.7 215.9Q768.7 223.8 821.3 215.9Q876.6 210.6 876.6 160.6V0H966.1V42.1Q992.5 0 1074.1 0H1619L1558.5 79H1461V294.8H1371.5V79H1076.7Q1042.5 79 1042.5 97.4Q1042.5 115.8 1079.3 115.8H1200.4Q1313.6 115.8 1313.6 205.3Q1313.6 292.2 1197.8 294.8H352.8L408 215.9H531.8L450.2 102.7 313.3 294.8H0V110.6H89.5V215.9H189.5Q276.4 215.9 276.4 147.4Q276.4 79 192.2 79ZM966.1 139.5Q974 179 955.6 215.9H1197.8Q1226.8 215.9 1226.8 200.1Q1226.8 176.4 1195.2 176.4H1071.4Q1005.6 176.4 966.1 139.5Z" fill="currentColor"/></svg>
     <h1 id="notice-title">Runs locally in your browser</h1>
     <div id="notice-body">
-      <p>%NAME% runs entirely in this browser, with WebAssembly. Your documents never leave your device: nothing is uploaded to Anomaly or to any other company’s servers.</p>
+      <p>%NAME% runs entirely in this browser, with WebAssembly. Your documents never leave your device: nothing is uploaded to DAUST or to any other company’s servers.</p>
       <p>No built-in AI, no account, no tracking, and nothing about you or your files is sent home.</p>
     </div>
     <p class="fine">Google Drive is optional. If you connect it, files go straight between this browser and your own Drive. <a href="../privacy/" target="_blank" rel="noopener">Privacy policy</a></p>

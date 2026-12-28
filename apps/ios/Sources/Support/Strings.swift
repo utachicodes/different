@@ -81,8 +81,8 @@ enum Strings {
     static var themeColour: String { NSLocalizedString("mobile-theme-colour", comment: "") }
     /// Both apps, that row's first choice: no theme colour, the main button and switches in the text colour (black in light, white in dark).
     static var themeColourBlackAndWhite: String { NSLocalizedString("mobile-theme-colour-black-and-white", comment: "") }
-    /// Both apps, a theme colour's name (the brand's own, the green patina on copper), as a screen reader names its swatch.
-    static var themeColourVerdigris: String { NSLocalizedString("mobile-theme-colour-verdigris", comment: "") }
+    /// Both apps, a theme colour's name (the brand's own, DAUST's navy), as a screen reader names its swatch.
+    static var themeColourDaust: String { NSLocalizedString("mobile-theme-colour-daust", comment: "") }
     /// Both apps, a theme colour's name (msg-bot's palette), as a screen reader names its swatch.
     static var themeColourHarbor: String { NSLocalizedString("mobile-theme-colour-harbor", comment: "") }
     /// Both apps, a theme colour's name (msg-bot's palette), as a screen reader names its swatch.

@@ -36,6 +36,20 @@ pub fn kit(dark: bool) -> &'static Kit {
             (c.bg_icon_button_contrast, c.submit_fg, c.submit_icon) = (fill, ink, ink);
             c.submit_highlight = Color::WHITE.alpha(0.2);
         }
+        // DAUST's own colour takes its navy into the neutrals too (site/design-system.css's cool
+        // ramp), each at about the lightness of the grey it replaces, so contrast holds.
+        if colour == crate::theme_color::DEFAULT {
+            let c = &mut k.c;
+            let rgb = |v: u32| Color::srgb_u8((v >> 16) as u8, (v >> 8) as u8, v as u8);
+            let [base, deep, one, two, three, ink, muted, faint] = if dark {
+                [0x111B29, 0x0A121D, 0x1A2738, 0x233247, 0x2E4059, 0xF5F7F9, 0xAEBAC8, 0x8390A0]
+            } else {
+                [0xFFFFFF, 0xEEF2F7, 0xF5F7FA, 0xE9EEF4, 0xE1E8F0, 0x141A21, 0x4D5965, 0x6C7884]
+            }
+            .map(rgb);
+            (c.bg_base, c.bg_deep, c.layer_01, c.layer_02, c.layer_03) = (base, deep, one, two, three);
+            (c.text_base, c.text_muted, c.text_faint) = (ink, muted, faint);
+        }
         // Segments sized to their labels when an equal share would cut one (a long translation),
         // and popovers that close on Escape wherever focus is.
         (k.segments_fit_labels, k.popover_escape) = (true, true);

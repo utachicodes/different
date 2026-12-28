@@ -23,8 +23,8 @@ pub struct About {
 }
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
-/// Anomaly's wordmark (its press kit's), drawn as vector paths in the text colour.
-const WORDMARK: &str = include_str!("../assets/about/anomaly-wordmark.svg");
+/// DAUST's wordmark, drawn as vector paths in the text colour.
+const WORDMARK: &str = include_str!("../assets/about/daust-wordmark.svg");
 /// build.rs: name, version and licence of every third-party crate in this build, a crate a line.
 const CRATES: &str = include_str!(concat!(env!("OUT_DIR"), "/acknowledgements.tsv"));
 /// The app icon at 512 px (`assets/icon`), glossy: sharp at 112 points on a 2× screen. The
@@ -139,19 +139,19 @@ pub(crate) fn mark(size: f32) -> El {
 }
 
 /// The wordmark as an icon: its paths in the current colour, on a square view as wide as the art,
-/// which fills its top (1639 × 719), so an icon `w` wide draws it `w` × 0.439 at its top.
+/// which fills its top (1619 × 295), so an icon `w` wide draws it `w` × 0.182 at its top.
 pub(crate) fn wordmark() -> &'static Icon {
     static ICON: OnceLock<Icon> = OnceLock::new();
     ICON.get_or_init(|| {
         let inner = WORDMARK.split_once('>').map_or("", |(_, rest)| rest).rsplit_once("</svg>").map_or("", |(body, _)| body);
-        Icon { name: "anomaly-wordmark", view: 1639.0, body: Box::leak(inner.replace("fill=\"white\"", "fill=\"currentColor\"").into_boxed_str()) }
+        Icon { name: "daust-wordmark", view: 1619.0, body: Box::leak(inner.replace("fill=\"white\"", "fill=\"currentColor\"").into_boxed_str()) }
     })
 }
 
 /// The maker's wordmark, `w` wide, in `color`; it links to the maker.
 fn maker(w: f32, color: Color) -> El {
     el().key("maker")
-        .size(w, (w * 719.0 / 1639.0).ceil())
+        .size(w, (w * 295.0 / 1619.0).ceil())
         .role("link")
         .label(brand::MAKER)
         .cursor(Cursor::Pointer)
@@ -270,7 +270,7 @@ fn sources(k: &Kit) -> El {
 
 /// The maker's wordmark, on its own.
 fn foot(k: &Kit) -> El {
-    row().h(64.0).center_y().child(maker(104.0, k.c.text_strong))
+    row().h(64.0).center_y().child(maker(120.0, k.c.text_strong))
 }
 
 fn front(s: &App, k: &Kit) -> El {

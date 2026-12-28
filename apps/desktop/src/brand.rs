@@ -8,7 +8,7 @@ pub const NAME: &str = "Different";
 /// Reverse-DNS identifier: the macOS bundle identifier, the Linux app id (Wayland `app_id`,
 /// X11 `WM_CLASS`, the .desktop file and icon names), and the folder id for config, state and
 /// caches (`rune::dirs::AppDirs`).
-pub const BUNDLE_ID: &str = "anomaly.different";
+pub const BUNDLE_ID: &str = "daust.different";
 
 /// Prefix for environment variables the app reads (`READER_TRACE`): generic, so a rename never
 /// touches them.
@@ -19,8 +19,8 @@ pub const WEBSITE: &str = "https://utachicodes.github.io/different";
 pub const SOURCE: &str = "https://github.com/utachicodes/different";
 
 /// Who makes it, as About's foot names it, and where its wordmark goes.
-pub const MAKER: &str = "Anomaly";
-pub const MAKER_URL: &str = "https://utachicodes.github.io";
+pub const MAKER: &str = "DAUST";
+pub const MAKER_URL: &str = "https://www.daust.org";
 
 pub fn env_var(suffix: &str) -> String {
     format!("{ENV_PREFIX}_{suffix}")
@@ -76,7 +76,7 @@ mod tests {
 
     fn valid_ids() -> Vec<String> {
         vec![
-            format!("{NAME}"),
+            format!("org.daust.{NAME}"),
             "org.example.my-app".into(),
             "org._foo.Bar_2".into(),
             format!("org.example.{}", "a".repeat(243)),

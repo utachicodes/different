@@ -48,6 +48,6 @@ rustup toolchain install
 
 command -v xcodegen >/dev/null 2>&1 || brew install xcodegen
 
-export DEVELOPMENT_TEAM="${DEVELOPMENT_TEAM:-5NZ4Q7NXJ4}"
+export DEVELOPMENT_TEAM="${DEVELOPMENT_TEAM:?set it to the Apple team that signs the app}"
 sh scripts/build-ios-xcframework.sh
 sh apps/ios/generate.sh

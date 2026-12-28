@@ -1,11 +1,11 @@
-//! Windows: a release's CLI is Anomaly's when it carries a valid Authenticode signature from
-//! Anomaly's certificate (Azure Artifact Signing's), as the app's updater checks its setup
+//! Windows: a release's CLI is DAUST's when it carries a valid Authenticode signature from
+//! DAUST's certificate (Azure Artifact Signing's), as the app's updater checks its setup
 //! (`apps/desktop/src/updater/windows.rs`).
 
 use std::path::Path;
 
-/// The organization (and common name) on the certificate Azure Artifact Signing issues to Anomaly.
-pub const SIGNER: &str = "Anomaly Innovations, Inc https://utachicodes.github.io/";
+/// The organization (and common name) on the certificate Azure Artifact Signing issues to DAUST.
+pub const SIGNER: &str = "Dakar American University of Science and Technology";
 
 /// Whether `file` carries a valid Authenticode signature whose signer's organization is `org`.
 /// Offline: no revocation check, nothing fetched.
@@ -56,10 +56,10 @@ pub fn signed_by(file: &Path, org: &str) -> Result<(), String> {
 mod tests {
     use super::*;
 
-    /// Only Anomaly's valid Authenticode signature passes (a security check): an unsigned program
-    /// is refused, and so is Windows' own (signed in a catalog, not by Anomaly).
+    /// Only DAUST's valid Authenticode signature passes (a security check): an unsigned program
+    /// is refused, and so is Windows' own (signed in a catalog, not by DAUST).
     #[test]
-    fn only_anomalys_signature_passes() {
+    fn only_dausts_signature_passes() {
         assert!(signed_by(&std::env::current_exe().unwrap(), SIGNER).is_err());
         let windows = std::path::PathBuf::from(std::env::var_os("SystemRoot").unwrap()).join(r"System32\WindowsPowerShell\v1.0\powershell.exe");
         assert!(signed_by(&windows, SIGNER).is_err());

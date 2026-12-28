@@ -107,7 +107,7 @@ enum Palette {
     static var handle: UIColor { accent }
 }
 
-/// The theme colour (Settings ▸ Theme colour, `theme-color`; Verdigris by default, none for Black and
+/// The theme colour (Settings ▸ Theme colour, `theme-color`; DAUST navy by default, none for Black and
 /// white, as without one): its
 /// primary fills the main actions and the switches (`primaryTint()`, `controlTint()`, white on it);
 /// its accent marks the selection, focus and the current page (`Palette.accent`). Each window's root
@@ -120,9 +120,9 @@ extension ThemeColor {
     /// The colour chosen, read now.
     static var chosen: ThemeColor? { from(UserDefaults.standard.string(forKey: key)) }
 
-    /// The colour a setting's value means: Verdigris for none (a fresh install) or one this version
+    /// The colour a setting's value means: DAUST navy for none (a fresh install) or one this version
     /// doesn't know, no colour for Black and white.
-    static func from(_ id: String?) -> ThemeColor? { id == blackAndWhite ? nil : id.flatMap(ThemeColor.init(rawValue:)) ?? .verdigris }
+    static func from(_ id: String?) -> ThemeColor? { id == blackAndWhite ? nil : id.flatMap(ThemeColor.init(rawValue:)) ?? .daust }
 
     /// Posted on the main thread when the colour chosen changes, so the UIKit views that drew with
     /// its accent recolour on the next frame (without an implicit fade).

@@ -45,7 +45,7 @@ scanner = ["dep:reader-scan"]
 # Agents in the window: the MCP socket, the CLI's bridge, the WebSocket to OpenCode (src/agents).
 # Their scan tool drives the scanner; they open files by their paths.
 agents = ["dep:reader-mcp", "dep:base64", "scanner", "fs"]
-# Updates from Anomaly's release service (src/updater): its own thread, files on disk.
+# Updates from DAUST's release service (src/updater): its own thread, files on disk.
 updates = ["threads", "fs", "dep:reader-release"]
 
 [dependencies]

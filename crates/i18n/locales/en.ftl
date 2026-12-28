@@ -1616,7 +1616,7 @@ about-crates = { $count ->
 # The way back from Acknowledgements; also Settings' About page, in its list of pages and over it.
 about-back = About
 
-## Updates: the app looks for a new version on Anomaly's release service, downloads it, and installs it when the person restarts. $app is the app's name, $version a version ("0.2.0", "0.0.0-dev-45").
+## Updates: the app looks for a new version on DAUST's release service, downloads it, and installs it when the person restarts. $app is the app's name, $version a version ("0.2.0", "0.0.0-dev-45").
 
 # Menu item (macOS: the app menu, after About; elsewhere File) and Settings button: look for a new version now.
 check-for-updates = Check for updates
@@ -1892,8 +1892,8 @@ mobile-appearance-dark = Dark
 mobile-theme-colour = Theme colour
 # Both apps, that row's first choice: no theme colour, the main button and switches in the text colour (black in light, white in dark).
 mobile-theme-colour-black-and-white = Black and white
-# Both apps, a theme colour's name (the brand's own, the green patina on copper), as a screen reader names its swatch.
-mobile-theme-colour-verdigris = Verdigris
+# Both apps, a theme colour's name (the brand's own, DAUST's navy), as a screen reader names its swatch.
+mobile-theme-colour-daust = DAUST
 # Both apps, a theme colour's name (msg-bot's palette), as a screen reader names its swatch.
 mobile-theme-colour-harbor = Harbor
 # Both apps, a theme colour's name (msg-bot's palette), as a screen reader names its swatch.
@@ -3089,9 +3089,9 @@ theme-colour = Theme colour
 theme-colour-about = Primary buttons, switches and checkboxes, and the focus, the selection, the current page and the active tool, in this colour.
 # The command palette's command that sets one ($colour: a theme colour's name, below).
 theme-colour-named = Theme colour: { $colour }
-# The theme colours, as their swatches' tooltips and a screen reader name them: Black and white is the text colour, as without one; Verdigris is the brand's own, the green patina on copper; the others are msg-bot's palette, named after things of their colour.
+# The theme colours, as their swatches' tooltips and a screen reader name them: Black and white is the text colour, as without one; DAUST is the brand's own, its navy; the others are msg-bot's palette, named after things of their colour.
 theme-colour-black-and-white = Black and white
-theme-colour-verdigris = Verdigris
+theme-colour-daust = DAUST
 theme-colour-harbor = Harbor
 theme-colour-lagoon = Lagoon
 theme-colour-sage = Sage

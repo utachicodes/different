@@ -5,8 +5,8 @@
 //! A release's CLI is the cli manifest's target for this platform (`release-service.sh`). Before
 //! it's used, `SHA256SUMS` must carry the release key's signature and name the file, for this
 //! version and platform, with the manifest's SHA-256 (`sums`), and the download must match it;
-//! then the platform's own check: on macOS Anomaly's Developer ID for `<id>.cli`, notarized, for
-//! this Mac's architecture; on Windows Anomaly's Authenticode signature; on Linux an executable for
+//! then the platform's own check: on macOS DAUST's Developer ID for `<id>.cli`, notarized, for
+//! this Mac's architecture; on Windows DAUST's Authenticode signature; on Linux an executable for
 //! this architecture. It's copied beside the installed one (its folder, so its volume) and renamed
 //! over it in one step; on Windows, which can't replace a running executable, the installed one is
 //! renamed aside first (`<cli>.old`, which the next run removes).
@@ -217,17 +217,17 @@ pub fn extract(download: &Path, cli: &str, platform: Platform) -> Result<PathBuf
     Ok(to)
 }
 
-/// The platform's check of a release's CLI, beyond the signed checksums: Anomaly's notarized
+/// The platform's check of a release's CLI, beyond the signed checksums: DAUST's notarized
 /// Developer ID for `<id>.cli`, for this Mac's architecture.
 #[cfg(target_os = "macos")]
 pub fn verify(binary: &Path, id: &str) -> Result<(), String> {
     macos::verify(binary, &format!("{id}.cli"))
 }
 
-/// The platform's check of a release's CLI, beyond the signed checksums: Anomaly's Authenticode.
+/// The platform's check of a release's CLI, beyond the signed checksums: DAUST's Authenticode.
 #[cfg(windows)]
 pub fn verify(binary: &Path, _id: &str) -> Result<(), String> {
-    windows::signed_by(binary, windows::SIGNER).map_err(|e| format!("the CLI isn't signed by Anomaly: {e}"))
+    windows::signed_by(binary, windows::SIGNER).map_err(|e| format!("the CLI isn't signed by DAUST: {e}"))
 }
 
 /// The platform's check of a release's CLI, beyond the signed checksums: Linux has no code
