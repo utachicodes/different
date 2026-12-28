@@ -1,6 +1,5 @@
 <p align="center">
   <a href="https://utachicodes.github.io/different/">
-    <img src="site/brand/icon.svg" alt="Different icon" width="84" height="84" />
   </a>
 </p>
 
