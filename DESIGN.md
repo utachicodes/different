@@ -6,6 +6,13 @@ How Different moves, looks and reads. One rule a line; the note after it says wh
 
 ## General
 
+### Look
+
+- The app and the site look like myDAUST: light by default, white cards with a fine cool-grey border on a cool grey, navy for headings and icons. *(owner)*
+- Orange is for the one action that matters most on a screen, never for decoration or two buttons side by side. *(owner; myDAUST)*
+- The start screen shows everything a newcomer needs: open a PDF, the recent files, then the tools by name. *(owner)*
+- The logo is DAUST's own artwork, navy on light and white on dark, never redrawn or recoloured. *(owner)*
+
 ### Motion
 
 - Things appear complete on the next frame: windows, dialogs, popovers, menus, tooltips, rows, pills and pages never fade, scale or slide in. *(owner; abattoir Motion)*
@@ -38,7 +45,7 @@ How Different moves, looks and reads. One rule a line; the note after it says wh
 - Destructive items go last in a menu, after a separator, in the danger colour. *(abattoir UI)*
 - Every user-facing tool is reachable in visible UI (menus, Tools surface, toolbar customizer), never only in the command palette or CLI. *(owner)*
 - Desktop, Web, iOS and Android ship the same capabilities with no no-op stubs; OS-only exclusions require an explicit exception. *(owner)*
-- One theme colour, the brand's Verdigris by default or one from msg-bot's palette, fills the primary buttons and the checked switches and checkboxes, white on it; its accent marks meaning (the selection, focus, the current page, the active tool, progress). Black and white, the neutral choice, keeps the text colour, and its accent is neutral too: ink in light, a graphite in dark that holds on white paper. *(owner; msg-bot)*
+- One theme colour, DAUST navy by default or one from msg-bot's palette, fills the primary buttons and the checked switches and checkboxes, white on it; its accent marks meaning (the selection, focus, the current page, the active tool, progress). Black and white, the neutral choice, keeps the text colour, and its accent is neutral too: ink in light, a graphite in dark that holds on white paper. *(owner; msg-bot)*
 
 ### Bars and pills
 
@@ -83,4 +90,4 @@ How Different moves, looks and reads. One rule a line; the note after it says wh
 - A sheet follows a drag 1:1 and, on release, dismisses on a flick or past its threshold. *(abattoir Motion)*
 
 ---
-Sources: Anomaly's abattoir guides (Motion, UI); Kit's design notes; Rune's agent rules; the opencode.ai site's design rules; hex's design system (its concentric radii); the OpenCode apps (opencode-ios, opencode-android); Material's navigation bar.
+Sources: the abattoir guides (Motion, UI); Kit's design notes; Rune's agent rules; the opencode.ai site's design rules; hex's design system (its concentric radii); the OpenCode apps (opencode-ios, opencode-android); Material's navigation bar.

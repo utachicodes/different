@@ -1,8 +1,8 @@
 <p align="center">
   <a href="https://www.daust.org">
     <picture>
-      <source media="(prefers-color-scheme: dark)" srcset="site/brand/daust-logo-light.svg">
-      <img src="site/brand/daust-logo.svg" alt="DAUST, Dakar American University of Science and Technology" width="320">
+      <source media="(prefers-color-scheme: dark)" srcset="site/brand/daust-logo-light.png">
+      <img src="site/brand/daust-logo.png" alt="DAUST, Dakar American University of Science and Technology" width="320">
     </picture>
   </a>
 </p>
@@ -12,6 +12,10 @@
 <p align="center">
   A free, open source PDF reader and editor, built by <a href="https://www.daust.org">DAUST</a>.<br>
   It works on your device: no account, no uploads, no AI features.
+</p>
+
+<p align="center">
+  <img src="site/brand/app-home.webp" alt="Different's home screen: a card to open a PDF over tiles for its tools" width="860">
 </p>
 
 Different opens, edits, signs, redacts and recognises text in PDFs. It is written in Rust and comes as a desktop app for macOS, Windows and Linux, a browser app, iOS and Android apps, a command line tool, and a local MCP server for coding agents. They all share one engine.

@@ -54,12 +54,13 @@ error codes are plain words, and environment variables use the fixed prefix `REA
 (`brand::ENV_PREFIX`: `READER_TRACE`, `READER_GPU`). Scripts read the name from `brand.rs`
 instead of spelling it.
 
-**Rename checklist:** change `NAME` and `BUNDLE_ID` in `brand.rs`, the `[[bin]] name`, the
-README, and the two `packaging/Different.*` files; then `rg -i <old name>` should find nothing else.
-
 **Don't name Adobe's PDF editor** in code, comments, tests, docs, scripts, commit messages or branch
 names: say what the behaviour is, or name another app (Preview, Evince, Word) where a precedent matters.
 `scripts/guardrails.sh` checks the tree (`vendor/` and binary files aside).
+
+**The maker is DAUST**, written in capitals: `MAKER` and `MAKER_URL` in `brand.rs`. Its logo is
+`site/brand/daust-*.png` on the site and the wordmark in `apps/desktop/assets/about`; the app icons
+come from the SVGs in `apps/desktop/assets/icon` (`generate.ts`).
 
 ## Release notes
 
