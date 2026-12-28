@@ -3,7 +3,7 @@ name: Release
 # Builds Different desktop and CLI for macOS, Linux and Windows from one exact commit of dev,
 # signs them in the isolated release environment using AWS Secrets Manager over GitHub OIDC
 # (role/github/different-release, anomalyco/secrets), publishes every channel to Anomaly's
-# release service (https://anoma.ly/release/different), and mirrors stable releases to GitHub.
+# release service (https://utachicodes.github.io/release/different), and mirrors stable releases to GitHub.
 #
 # - build-* and verify-* run repository code with read-only contents, no environment, no
 #   secrets and no id-token.
@@ -310,7 +310,7 @@ jobs:
           timestamp-digest: SHA256
           cache-dependencies: false
           description: Different
-          description-url: https://anoma.ly/different
+          description-url: https://utachicodes.github.io/different
       - name: Verify inner Authenticode signatures
         if: steps.mode.outputs.enabled == 'true'
         shell: pwsh
@@ -332,7 +332,7 @@ jobs:
           timestamp-digest: SHA256
           cache-dependencies: false
           description: Different
-          description-url: https://anoma.ly/different
+          description-url: https://utachicodes.github.io/different
       - name: Extract and check signed setup payload
         if: steps.mode.outputs.enabled == 'true'
         run: bash .github/release/windows-setup.sh verify "$RUNNER_TEMP/work" "$RUNNER_TEMP/out"

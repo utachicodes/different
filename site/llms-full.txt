@@ -9,8 +9,8 @@
 - Source Repository: https://github.com/utachicodes/different
 - License: MIT OR Apache-2.0
 - Current Release Version: %APP_VERSION%
-- Maker: Anomaly Innovations, Inc. (https://anoma.ly)
-- Contact: help@anoma.ly
+- Maker: Anomaly Innovations, Inc. (https://utachicodes.github.io)
+- Contact: help@utachicodes.github.io
 
 ---
 
@@ -36,32 +36,32 @@ brew install different-cli
 
 - macOS & Linux:
   ```sh
-  curl -fsSL https://anoma.ly/release/different/cli/%RELEASE_CHANNEL%/install-sh | sh
+  curl -fsSL https://utachicodes.github.io/release/different/cli/%RELEASE_CHANNEL%/install-sh | sh
   ```
 - Windows (PowerShell):
   ```powershell
-  irm https://anoma.ly/release/different/cli/%RELEASE_CHANNEL%/install-ps1 | iex
+  irm https://utachicodes.github.io/release/different/cli/%RELEASE_CHANNEL%/install-ps1 | iex
   ```
 
 ### Direct Desktop Downloads (Channel: `%RELEASE_CHANNEL%`)
 
 - **macOS (universal Apple silicon & Intel)**:
-  - Disk image (`.dmg`): https://anoma.ly/release/different/desktop/%RELEASE_CHANNEL%/macos-arm64-dmg
-  - Archive (`.zip`): https://anoma.ly/release/different/desktop/%RELEASE_CHANNEL%/macos-arm64
+  - Disk image (`.dmg`): https://utachicodes.github.io/release/different/desktop/%RELEASE_CHANNEL%/macos-arm64-dmg
+  - Archive (`.zip`): https://utachicodes.github.io/release/different/desktop/%RELEASE_CHANNEL%/macos-arm64
 - **Windows**:
-  - Installer x64: https://anoma.ly/release/different/desktop/%RELEASE_CHANNEL%/windows-x64-setup
-  - Installer ARM64: https://anoma.ly/release/different/desktop/%RELEASE_CHANNEL%/windows-arm64-setup
-  - Portable `.exe` x64: https://anoma.ly/release/different/desktop/%RELEASE_CHANNEL%/windows-x64-portable
-  - Portable `.exe` ARM64: https://anoma.ly/release/different/desktop/%RELEASE_CHANNEL%/windows-arm64-portable
+  - Installer x64: https://utachicodes.github.io/release/different/desktop/%RELEASE_CHANNEL%/windows-x64-setup
+  - Installer ARM64: https://utachicodes.github.io/release/different/desktop/%RELEASE_CHANNEL%/windows-arm64-setup
+  - Portable `.exe` x64: https://utachicodes.github.io/release/different/desktop/%RELEASE_CHANNEL%/windows-x64-portable
+  - Portable `.exe` ARM64: https://utachicodes.github.io/release/different/desktop/%RELEASE_CHANNEL%/windows-arm64-portable
 - **Linux**:
-  - AppImage x64: https://anoma.ly/release/different/desktop/%RELEASE_CHANNEL%/linux-x64-appimage
-  - AppImage ARM64: https://anoma.ly/release/different/desktop/%RELEASE_CHANNEL%/linux-arm64-appimage
-  - `.deb` (Debian/Ubuntu) x64: https://anoma.ly/release/different/desktop/%RELEASE_CHANNEL%/linux-x64-deb
-  - `.deb` (Debian/Ubuntu) ARM64: https://anoma.ly/release/different/desktop/%RELEASE_CHANNEL%/linux-arm64-deb
-  - `.rpm` (Fedora/RHEL) x64: https://anoma.ly/release/different/desktop/%RELEASE_CHANNEL%/linux-x64-rpm
-  - `.rpm` (Fedora/RHEL) ARM64: https://anoma.ly/release/different/desktop/%RELEASE_CHANNEL%/linux-arm64-rpm
-  - `.tar.gz` x64: https://anoma.ly/release/different/desktop/%RELEASE_CHANNEL%/linux-x64
-  - `.tar.gz` ARM64: https://anoma.ly/release/different/desktop/%RELEASE_CHANNEL%/linux-arm64
+  - AppImage x64: https://utachicodes.github.io/release/different/desktop/%RELEASE_CHANNEL%/linux-x64-appimage
+  - AppImage ARM64: https://utachicodes.github.io/release/different/desktop/%RELEASE_CHANNEL%/linux-arm64-appimage
+  - `.deb` (Debian/Ubuntu) x64: https://utachicodes.github.io/release/different/desktop/%RELEASE_CHANNEL%/linux-x64-deb
+  - `.deb` (Debian/Ubuntu) ARM64: https://utachicodes.github.io/release/different/desktop/%RELEASE_CHANNEL%/linux-arm64-deb
+  - `.rpm` (Fedora/RHEL) x64: https://utachicodes.github.io/release/different/desktop/%RELEASE_CHANNEL%/linux-x64-rpm
+  - `.rpm` (Fedora/RHEL) ARM64: https://utachicodes.github.io/release/different/desktop/%RELEASE_CHANNEL%/linux-arm64-rpm
+  - `.tar.gz` x64: https://utachicodes.github.io/release/different/desktop/%RELEASE_CHANNEL%/linux-x64
+  - `.tar.gz` ARM64: https://utachicodes.github.io/release/different/desktop/%RELEASE_CHANNEL%/linux-arm64
 <!--app-->
 - **Web Browser (Desktop & Mobile Web)**:
   - Runs locally via WebAssembly at %SITE_URL%/app/ with offline Service Worker caching and optional direct Google Drive open/save.
@@ -131,8 +131,8 @@ brew install different-cli
 ### 100% Offline On-Device OCR (%SITE_URL%/ocr-pdf/)
 - Turns scanned PDFs, camera captures, and images into selectable, searchable text layers with reading-order blocks, lines, words, quads, and confidence scores—with zero uploads.
 - **macOS & iOS**: Apple Vision framework (on-device, zero extra model downloads).
-- **Windows**: Windows native text recognition plus local open-source Apache-2.0 PP-OCR models (~31 MB, downloaded once from `anoma.ly/release/different/files/`, SHA-256 verified, run via pure-Rust `rten`).
-- **Linux**: local open-source Apache-2.0 PP-OCR models via `rten` (~31 MB, downloaded once from `anoma.ly/release/different/files/` the first time a scanned page is viewed, SHA-256 verified; models a package includes are used as they are).
+- **Windows**: Windows native text recognition plus local open-source Apache-2.0 PP-OCR models (~31 MB, downloaded once from `utachicodes.github.io/release/different/files/`, SHA-256 verified, run via pure-Rust `rten`).
+- **Linux**: local open-source Apache-2.0 PP-OCR models via `rten` (~31 MB, downloaded once from `utachicodes.github.io/release/different/files/` the first time a scanned page is viewed, SHA-256 verified; models a package includes are used as they are).
 - **Android**: local PP-OCR models downloaded once on first camera scan, SHA-256 verified.
 - **Browser (WebAssembly)**: standalone on-demand `ocr-wasm` worker compiled with `opt-level = 3` for WASM SIMD128; never bundled into initial page load; loads only when a scanned page is viewed (a PDF with its own text fetches nothing), and its model download can be cancelled; verifies model SHA-256 hashes; runs in two cancellable stages (detection then recognition) inside the tab.
 - **Desktop and browser controls**: File > Recognise all pages and File > Save searchable PDF run batch recognition (with progress and cancel) and write a copy with an invisible text layer. Settings > Text recognition includes an Automatic text recognition switch (on by default, stored as `auto-ocr` in `settings.toml`) that stops background recognition while keeping manual recognition available.

@@ -277,7 +277,7 @@ mod tests {
     fn model_urls_are_release_service_urls_by_hash() {
         for (_, _, sha, remote) in super::FILES {
             let url = format!("{}/{sha}/{remote}", super::BASE);
-            assert!(url.starts_with("https://anoma.ly/release/"), "{url}");
+            assert!(url.starts_with("https://utachicodes.github.io/release/"), "{url}");
             assert!(url.contains("/files/"), "{url}");
             assert!(!url.contains("huggingface"), "{url}");
             assert!(url.ends_with(&format!("/{sha}/{remote}")), "{url}");

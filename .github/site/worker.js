@@ -12,7 +12,7 @@ const IMMUTABLE_CACHE = "public, max-age=31536000, immutable";
 // How a body kept in caches.default is encoded (see the miss path below); never sent to a client.
 const CACHED_ENCODING = "x-wasm-cached-encoding";
 const APP_CSP =
-  "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; img-src 'self' data:; media-src 'self' blob:; style-src 'unsafe-inline'; connect-src 'self' https://anoma.ly; frame-ancestors 'none'";
+  "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; img-src 'self' data:; media-src 'self' blob:; style-src 'unsafe-inline'; connect-src 'self' https://utachicodes.github.io; frame-ancestors 'none'";
 
 function acceptsBrotli(request) {
   const header = request.headers.get("accept-encoding") || "";

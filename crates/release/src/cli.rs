@@ -560,7 +560,7 @@ mod tests {
         let p = Platform { target: "linux-x64", name: "linux-x64", tarball: true, alone: false };
         let t = |size: u64| serde_json::json!({ "url": format!("/release/app/files/{}/f", "a".repeat(64)), "sha256": "a".repeat(64), "size": size });
         let full = serde_json::json!({ "linux-x64": t(9), "sha256sums": t(9), "sha256sums-sig": t(64) });
-        let url = "https://anoma.ly/release/app/cli/stable.json";
+        let url = "https://utachicodes.github.io/release/app/cli/stable.json";
         assert_eq!(offer("app", "stable", url, &manifest("1.5.3", full.clone()), "1.5.2", p).unwrap().version, "1.5.3");
         assert!(offer("app", "stable", url, &manifest("1.5.2", full.clone()), "1.5.2", p).is_ok(), "the running release is offered too, for --check");
         assert!(offer("app", "dev", url, &manifest("1.5.3", full.clone()), "1.5.2", p).is_err(), "another channel's manifest");

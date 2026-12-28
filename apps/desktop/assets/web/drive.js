@@ -64,7 +64,7 @@ const failure = (code, message) => Object.assign(new Error(message), { code });
 // site's is in Anomaly's internal Google Cloud project 587457122772 (Workspace users only, no
 // review); the released site's, and any other host's, in project 192833156404. Both ask only for
 // drive.file and drive.install.
-const CLIENTS = { "dev.anoma.ly": "587457122772-h3ekje4ag8ks4ks6uocksh5aahvjgnu8.apps.googleusercontent.com" };
+const CLIENTS = { "dev.utachicodes.github.io": "587457122772-h3ekje4ag8ks4ks6uocksh5aahvjgnu8.apps.googleusercontent.com" };
 const CLIENT = "192833156404-ia7dn3cgnr5iffg1jash54vm7riq14tc.apps.googleusercontent.com";
 
 /** The OAuth client: the one scripts/web.sh stamped into the page (READER_GOOGLE_CLIENT_ID, a

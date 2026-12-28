@@ -24,7 +24,7 @@ const HOST: &str = "cli-update";
 const BUG: &str = "unsigned-release-installs";
 const APP: &str = "app";
 const CLI: &str = "cli";
-const URL: &str = "https://anoma.ly/release/app/cli/stable.json";
+const URL: &str = "https://utachicodes.github.io/release/app/cli/stable.json";
 /// What the person writes at the CLI's path by hand, and what the file a link points at holds.
 const HAND: &str = "by hand";
 const ELSEWHERE: &str = "someone else's";

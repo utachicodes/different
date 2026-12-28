@@ -1,11 +1,11 @@
 <p align="center">
-  <a href="https://anoma.ly/different/">
+  <a href="https://utachicodes.github.io/different/">
     <img src="site/brand/icon.svg" alt="Different icon" width="84" height="84" />
   </a>
 </p>
 
 <p align="center">
-  <a href="https://anoma.ly/different/">
+  <a href="https://utachicodes.github.io/different/">
     <picture>
       <source media="(prefers-color-scheme: dark)" srcset="site/brand/wordmark-tight-light.svg" />
       <source media="(prefers-color-scheme: light)" srcset="site/brand/wordmark-tight-ink.svg" />
@@ -20,21 +20,21 @@
 </p>
 
 <p align="center">
-  <a href="https://anoma.ly/different/"><strong>Website</strong></a> ·
-  <a href="https://anoma.ly/different/app/"><strong>Open in Browser</strong></a> ·
+  <a href="https://utachicodes.github.io/different/"><strong>Website</strong></a> ·
+  <a href="https://utachicodes.github.io/different/app/"><strong>Open in Browser</strong></a> ·
   <a href="https://github.com/utachicodes/different/releases/latest"><strong>Download</strong></a> ·
-  <a href="https://anoma.ly/different/features/"><strong>Features</strong></a> ·
-  <a href="https://anoma.ly/different/cli-mcp/"><strong>CLI &amp; MCP</strong></a> ·
-  <a href="https://anoma.ly/different/security/"><strong>Security</strong></a>
+  <a href="https://utachicodes.github.io/different/features/"><strong>Features</strong></a> ·
+  <a href="https://utachicodes.github.io/different/cli-mcp/"><strong>CLI &amp; MCP</strong></a> ·
+  <a href="https://utachicodes.github.io/different/security/"><strong>Security</strong></a>
 </p>
 
 ---
 
 ## Download & Install
 
-- **Website & direct installers:** [anoma.ly/different](https://anoma.ly/different/)
+- **Website & direct installers:** [different](https://utachicodes.github.io/different/)
 - **All release binaries (macOS, Windows, Linux):** [GitHub Releases](https://github.com/utachicodes/different/releases/latest)
-- **Zero-install browser app (local WebAssembly, files stay on your device):** [anoma.ly/different/app](https://anoma.ly/different/app/)
+- **Zero-install browser app (local WebAssembly, files stay on your device):** [different/app](https://utachicodes.github.io/different/app/)
 
 ### Homebrew (macOS & Linux)
 
@@ -48,19 +48,19 @@ brew install different-cli      # headless CLI
 macOS & Linux:
 
 ```sh
-curl -fsSL https://anoma.ly/release/different/cli/stable/install-sh | sh
+curl -fsSL https://utachicodes.github.io/release/different/cli/stable/install-sh | sh
 ```
 
 Windows (PowerShell):
 
 ```powershell
-irm https://anoma.ly/release/different/cli/stable/install-ps1 | iex
+irm https://utachicodes.github.io/release/different/cli/stable/install-ps1 | iex
 ```
 
 Direct desktop downloads:
-- **macOS (universal Apple silicon & Intel):** [`.dmg`](https://anoma.ly/release/different/desktop/stable/macos-arm64-dmg) · [`.zip`](https://anoma.ly/release/different/desktop/stable/macos-arm64)
-- **Windows:** [x64 installer](https://anoma.ly/release/different/desktop/stable/windows-x64-setup) · [ARM64 installer](https://anoma.ly/release/different/desktop/stable/windows-arm64-setup) · [x64 portable](https://anoma.ly/release/different/desktop/stable/windows-x64-portable) · [ARM64 portable](https://anoma.ly/release/different/desktop/stable/windows-arm64-portable)
-- **Linux:** [x64 AppImage](https://anoma.ly/release/different/desktop/stable/linux-x64-appimage) · [ARM64 AppImage](https://anoma.ly/release/different/desktop/stable/linux-arm64-appimage) · [x64 `.deb`](https://anoma.ly/release/different/desktop/stable/linux-x64-deb) · [ARM64 `.deb`](https://anoma.ly/release/different/desktop/stable/linux-arm64-deb) · [x64 `.rpm`](https://anoma.ly/release/different/desktop/stable/linux-x64-rpm) · [ARM64 `.rpm`](https://anoma.ly/release/different/desktop/stable/linux-arm64-rpm)
+- **macOS (universal Apple silicon & Intel):** [`.dmg`](https://utachicodes.github.io/release/different/desktop/stable/macos-arm64-dmg) · [`.zip`](https://utachicodes.github.io/release/different/desktop/stable/macos-arm64)
+- **Windows:** [x64 installer](https://utachicodes.github.io/release/different/desktop/stable/windows-x64-setup) · [ARM64 installer](https://utachicodes.github.io/release/different/desktop/stable/windows-arm64-setup) · [x64 portable](https://utachicodes.github.io/release/different/desktop/stable/windows-x64-portable) · [ARM64 portable](https://utachicodes.github.io/release/different/desktop/stable/windows-arm64-portable)
+- **Linux:** [x64 AppImage](https://utachicodes.github.io/release/different/desktop/stable/linux-x64-appimage) · [ARM64 AppImage](https://utachicodes.github.io/release/different/desktop/stable/linux-arm64-appimage) · [x64 `.deb`](https://utachicodes.github.io/release/different/desktop/stable/linux-x64-deb) · [ARM64 `.deb`](https://utachicodes.github.io/release/different/desktop/stable/linux-arm64-deb) · [x64 `.rpm`](https://utachicodes.github.io/release/different/desktop/stable/linux-x64-rpm) · [ARM64 `.rpm`](https://utachicodes.github.io/release/different/desktop/stable/linux-arm64-rpm)
 
 ## What Different Does
 

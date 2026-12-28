@@ -34,7 +34,7 @@ globalThis.caches = { default: {
   async put(req, res) { store.set(req.url, res); },
 } };
 const ctx = { pending: [], waitUntil(p) { this.pending.push(p); } };
-const get = (ae = "gzip, br") => worker.fetch(new Request(`https://dev.anoma.ly${PATH}?check=1`, { headers: { "accept-encoding": ae } }), env, ctx);
+const get = (ae = "gzip, br") => worker.fetch(new Request(`https://dev.utachicodes.github.io${PATH}?check=1`, { headers: { "accept-encoding": ae } }), env, ctx);
 
 beforeEach(() => { made.length = 0; store.clear(); ctx.pending.length = 0; });
 

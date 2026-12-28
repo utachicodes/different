@@ -35,5 +35,5 @@ Different is engineered headless-first around shared Rust crates (`reader-core`,
 
 ## Optional
 
-- [Anomaly](https://anoma.ly): maker of Different (Anomaly Innovations, Inc.)
-- [Contact](mailto:help@anoma.ly): support and privacy inquiries
+- [Anomaly](https://utachicodes.github.io): maker of Different (Anomaly Innovations, Inc.)
+- [Contact](mailto:help@utachicodes.github.io): support and privacy inquiries

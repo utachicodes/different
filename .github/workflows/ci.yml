@@ -65,7 +65,7 @@ jobs:
         run: node --test ".github/site/test/*.test.mjs"
       - name: Check placeholder site build
         run: |
-          SITE_URL=https://anoma.ly/different bash site/build.sh
+          SITE_URL=https://utachicodes.github.io/different bash site/build.sh
           for f in index.html privacy/index.html 404.html index.md llms.txt sitemap.xml icon.svg; do
             test -s "site/dist/different/$f"
           done

@@ -10,7 +10,7 @@
 # .yml configuration is shared by both modes; only the .onnx weights differ.
 set -e
 DIR="${READER_OCR_MODELS:-$HOME/.cache/reader-ocr/models}"
-BASE=https://anoma.ly/release/different/files
+BASE=https://utachicodes.github.io/release/different/files
 FP16=0
 mkdir -p "$DIR"
 

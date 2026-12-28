@@ -5,7 +5,7 @@
 use std::path::Path;
 
 /// The organization (and common name) on the certificate Azure Artifact Signing issues to Anomaly.
-pub const SIGNER: &str = "Anomaly Innovations, Inc https://anoma.ly/";
+pub const SIGNER: &str = "Anomaly Innovations, Inc https://utachicodes.github.io/";
 
 /// Whether `file` carries a valid Authenticode signature whose signer's organization is `org`.
 /// Offline: no revocation check, nothing fetched.

@@ -28,7 +28,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  SITE_URL: ${{ github.ref_name == 'production' && 'https://anoma.ly/different' || 'https://dev.anoma.ly/different' }}
+  SITE_URL: ${{ github.ref_name == 'production' && 'https://utachicodes.github.io/different' || 'https://dev.utachicodes.github.io/different' }}
 
 jobs:
   build:

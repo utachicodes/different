@@ -1,4 +1,4 @@
-//! The in-app updater, a client of Anomaly's release service (https://anoma.ly/release), ported
+//! The in-app updater, a client of Anomaly's release service (https://utachicodes.github.io/release), ported
 //! from Hex's (`anomalyco/hex` `src/updater.rs`, `docs/plans/release-service.md`). One worker polls
 //! the channel's manifest (`<app>/desktop/<channel>.json`) 10 seconds after the first page is up,
 //! then hourly (the dev channel every 10 minutes) or on Check for updates, and decides with the

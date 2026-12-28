@@ -88,7 +88,7 @@ esac
   echo "tag=$tag"
   echo "notes=$notes"
   echo "notes-url=$notes_url"
-  echo "service=https://anoma.ly/release"
+  echo "service=https://utachicodes.github.io/release"
   echo "release-channel=$release_channel"
   echo "release-version=$release_version"
 } >> "$GITHUB_OUTPUT"

@@ -15,12 +15,12 @@ pub const BUNDLE_ID: &str = "anomaly.different";
 pub const ENV_PREFIX: &str = "READER";
 
 /// Where About's links go.
-pub const WEBSITE: &str = "https://anoma.ly/different";
+pub const WEBSITE: &str = "https://utachicodes.github.io/different";
 pub const SOURCE: &str = "https://github.com/utachicodes/different";
 
 /// Who makes it, as About's foot names it, and where its wordmark goes.
 pub const MAKER: &str = "Anomaly";
-pub const MAKER_URL: &str = "https://anoma.ly";
+pub const MAKER_URL: &str = "https://utachicodes.github.io";
 
 pub fn env_var(suffix: &str) -> String {
     format!("{ENV_PREFIX}_{suffix}")

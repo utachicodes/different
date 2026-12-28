@@ -39,7 +39,7 @@ pub fn download_target() -> Option<&'static str> {
 
 /// The organization (and common name) on the certificate Azure Artifact Signing issues to Anomaly,
 /// which Hex checks too; a setup signed by anyone else isn't run.
-const SIGNER: &str = "Anomaly Innovations, Inc https://anoma.ly/";
+const SIGNER: &str = "Anomaly Innovations, Inc https://utachicodes.github.io/";
 
 /// The `SetupProtocol` resource value of setups that take the app's native update arguments.
 const NATIVE_SETUP_PROTOCOL: &str = "2";

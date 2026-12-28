@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # Publishes Different's desktop and cli artifacts to Anomaly's release service
-# (https://anoma.ly/release) using the job's GitHub OIDC token, through its shared client,
+# (https://utachicodes.github.io/release) using the job's GitHub OIDC token, through its shared client,
 # vendored as release-client.sh (as Hex's is), so nothing fetched at run time executes here.
 #
 #   release-service.sh publish <artifact> <dist> <notes-url>
 #
-# Environment: RELEASE (https://anoma.ly/release), RELEASE_VERSION, RELEASE_CHANNEL.
+# Environment: RELEASE (https://utachicodes.github.io/release), RELEASE_VERSION, RELEASE_CHANNEL.
 . "$(dirname "$0")/lib.sh"
 
 : "${RELEASE:?Set RELEASE to the release service origin}"
@@ -15,8 +15,8 @@ app=$(printf '%s' "$NAME" | tr '[:upper:]' '[:lower:]')
 v=$RELEASE_VERSION
 
 case "$RELEASE" in
-  https://anoma.ly/release) ;;
-  *) die "RELEASE must be https://anoma.ly/release." ;;
+  https://utachicodes.github.io/release) ;;
+  *) die "RELEASE must be https://utachicodes.github.io/release." ;;
 esac
 
 temporary=$(mktemp -d)

@@ -22,16 +22,16 @@
     <p>The interface is translated into 15 languages.</p>
   </description>
   <launchable type="desktop-id">ly.anoma.Different.desktop</launchable>
-  <url type="homepage">https://anoma.ly/different</url>
+  <url type="homepage">https://utachicodes.github.io/different</url>
   <url type="bugtracker">https://github.com/utachicodes/different/issues</url>
   <url type="vcs-browser">https://github.com/utachicodes/different</url>
   <screenshots>
     <screenshot type="default">
-      <image>https://anoma.ly/different/screenshots/different-main.png</image>
+      <image>https://utachicodes.github.io/different/screenshots/different-main.png</image>
       <caption>Reading and annotating a PDF in Different</caption>
     </screenshot>
     <screenshot>
-      <image>https://anoma.ly/different/screenshots/different-edit.png</image>
+      <image>https://utachicodes.github.io/different/screenshots/different-edit.png</image>
       <caption>Editing text and filling forms</caption>
     </screenshot>
   </screenshots>
@@ -220,6 +220,6 @@
     </release>
   </releases>
   <custom>
-    <value key="x-privacy">https://anoma.ly/different/privacy/</value>
+    <value key="x-privacy">https://utachicodes.github.io/different/privacy/</value>
   </custom>
 </component>

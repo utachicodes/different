@@ -59,7 +59,7 @@ enum About {
 
     /// Who makes it, and their site (apps/desktop/src/brand.rs's MAKER and MAKER_URL).
     static let maker = "Anomaly"
-    static let makerURL = URL(string: "https://anoma.ly")!
+    static let makerURL = URL(string: "https://utachicodes.github.io")!
 
     /// "0.1.0 (284dc27aa)".
     static var version: String {
