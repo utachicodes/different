@@ -1,92 +1,87 @@
 <p align="center">
-  <a href="https://utachicodes.github.io/different/">
+  <a href="https://www.daust.org">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="site/brand/daust-logo-light.svg">
+      <img src="site/brand/daust-logo.svg" alt="DAUST, Dakar American University of Science and Technology" width="320">
+    </picture>
   </a>
 </p>
 
-
-
-<p align="center">
-  A free, open source, local-first PDF reader, editor, CLI, and MCP server built in Rust on <a href="https://github.com/anomalyco/rune">Rune</a>.<br />
-  No account. No subscription. No uploads. No built-in AI features.
-</p>
+<h1 align="center">Different</h1>
 
 <p align="center">
-  <a href="https://utachicodes.github.io/different/"><strong>Website</strong></a> ·
-  <a href="https://utachicodes.github.io/different/app/"><strong>Open in Browser</strong></a> ·
-  <a href="https://github.com/utachicodes/different/releases/latest"><strong>Download</strong></a> ·
-  <a href="https://utachicodes.github.io/different/features/"><strong>Features</strong></a> ·
-  <a href="https://utachicodes.github.io/different/cli-mcp/"><strong>CLI &amp; MCP</strong></a> ·
-  <a href="https://utachicodes.github.io/different/security/"><strong>Security</strong></a>
+  A free, open source PDF reader and editor, built by <a href="https://www.daust.org">DAUST</a>.<br>
+  It works on your device: no account, no uploads, no AI features.
 </p>
 
----
+Different opens, edits, signs, redacts and recognises text in PDFs. It is written in Rust and comes as a desktop app for macOS, Windows and Linux, a browser app, iOS and Android apps, a command line tool, and a local MCP server for coding agents. They all share one engine.
 
-## Download & Install
+## Features
 
-- **Website & direct installers:** [different](https://utachicodes.github.io/different/)
-- **All release binaries (macOS, Windows, Linux):** [GitHub Releases](https://github.com/utachicodes/different/releases/latest)
-- **Zero-install browser app (local WebAssembly, files stay on your device):** [different/app](https://utachicodes.github.io/different/app/)
+| | |
+|---|---|
+| **Read** | Tabs, split view, outline, layers, search, bookmarks, dark pages, 3D and media annotations |
+| **Edit** | Change text, images and tables inside the PDF, keeping the original fonts |
+| **Mark up** | Highlights, notes, drawings, stamps, measurements |
+| **Redact** | Removes the text, paths and pixels from the file, then checks nothing is left |
+| **Recognise** | Makes scanned pages searchable, offline |
+| **Forms and signatures** | Fill and create forms, sign with a drawing or a certificate, verify PAdES signatures |
+| **Pages** | Merge, split, reorder, rotate, crop, number, compress, repair, encrypt, compare |
+| **Export** | Markdown, plain text, Word, Excel, JSON, images |
+| **Automate** | Every tool is also a command with JSON output, and an MCP tool |
+| **Extend** | Local plugins with explicit permissions and no network access |
 
-### Homebrew (macOS & Linux)
+## Build and run
 
-```sh
-brew install --cask different   # desktop app (macOS)
-brew install different-cli      # headless CLI
-```
-
-### Terminal Install (App + `different` CLI, checksum-verified)
-
-macOS & Linux:
-
-```sh
-curl -fsSL https://utachicodes.github.io/release/different/cli/stable/install-sh | sh
-```
-
-Windows (PowerShell):
-
-```powershell
-irm https://utachicodes.github.io/release/different/cli/stable/install-ps1 | iex
-```
-
-Direct desktop downloads:
-- **macOS (universal Apple silicon & Intel):** [`.dmg`](https://utachicodes.github.io/release/different/desktop/stable/macos-arm64-dmg) · [`.zip`](https://utachicodes.github.io/release/different/desktop/stable/macos-arm64)
-- **Windows:** [x64 installer](https://utachicodes.github.io/release/different/desktop/stable/windows-x64-setup) · [ARM64 installer](https://utachicodes.github.io/release/different/desktop/stable/windows-arm64-setup) · [x64 portable](https://utachicodes.github.io/release/different/desktop/stable/windows-x64-portable) · [ARM64 portable](https://utachicodes.github.io/release/different/desktop/stable/windows-arm64-portable)
-- **Linux:** [x64 AppImage](https://utachicodes.github.io/release/different/desktop/stable/linux-x64-appimage) · [ARM64 AppImage](https://utachicodes.github.io/release/different/desktop/stable/linux-arm64-appimage) · [x64 `.deb`](https://utachicodes.github.io/release/different/desktop/stable/linux-x64-deb) · [ARM64 `.deb`](https://utachicodes.github.io/release/different/desktop/stable/linux-arm64-deb) · [x64 `.rpm`](https://utachicodes.github.io/release/different/desktop/stable/linux-x64-rpm) · [ARM64 `.rpm`](https://utachicodes.github.io/release/different/desktop/stable/linux-arm64-rpm)
-
-## What Different Does
-
-- **Fast native rendering:** GPU and CPU tile rendering (`READER_GPU=0` for CPU tiles), horizontal or vertical tabs with tab groups, Split View, Read Mode, Dark Pages, SyncTeX forward and inverse search, bookmarks, PDF layers (OCG), and interactive 3D/media annotations.
-- **Real in-place editing & markup:** Edit original PDF text directly inside content streams, move/replace/copy images, add auto-fit text boxes, draw lines/arrows/rectangles/ellipses/freehand, highlight/underline/strikeout, attach notes, add stamps and signatures, and assemble pages (merge, split, reorder, rotate, crop, Bates number, compress, repair, AES-256 encrypt).
-- **Permanent redaction:** Removes underlying text, vector paths, and raster pixels instead of drawing an opaque rectangle on top.
-- **Offline OCR & structured export:** Local text recognition for scans and images, plus fast Markdown, plain text, Word (`.docx`), Excel (`.xlsx`), and JSON (`reader.flow/1`) export.
-- **Forms & certificate signatures:** Fill, author, and flatten AcroForms; sign and verify PAdES B-B/B-T/B-LT/B-LTA signatures with PKCS#12, PEM, OS key stores, or PKCS#11 smart cards and hardware tokens.
-- **CLI, MCP server & local plugins:** Everything the app does is also a command (`different`) with versioned JSON schemas (`--json`) and an opt-in local MCP server (`different mcp`) for scripts and coding agents, plus isolated zero-network local plugins (`plugin.toml`).
-
-## Build
-
-Rust comes from `rust-toolchain.toml`; use rustup's `cargo`. On Linux, linking needs `libxkbcommon-dev` (and X11 needs `libxkbcommon-x11-0` at run time).
+There are no published installers yet, so build Different from source. You need [rustup](https://rustup.rs); it installs the Rust version pinned in `rust-toolchain.toml`. On Linux, also install `libxkbcommon-dev`, and `libxkbcommon-x11-0` for X11.
 
 ```sh
+git clone https://github.com/utachicodes/different.git
+cd different
 cargo build --release
-scripts/fetch-corpus.sh   # optional: test PDFs into corpus/
 ```
 
-With [Nix](https://nixos.org) (flakes), `nix build` makes the app and the CLI, `nix build .#cli` the CLI alone, and `nix develop` opens a shell with the toolchain.
-
-## Run
+Open the desktop app:
 
 ```sh
-target/release/reader-desktop file.pdf other.pdf   # the app; READER_GPU=0 draws with CPU tiles
-target/release/different info file.pdf --json      # the CLI; different --help lists every command
-target/release/different sign file.pdf --cert signer.p12 --password-stdin -o signed.pdf
-target/release/different verify signed.pdf --json  # checks signer trust against local system roots
-nix run . -- file.pdf                             # the app, built by Nix
+target/release/reader-desktop file.pdf
 ```
 
-## Design
+Set `READER_GPU=0` to draw on the CPU instead of the GPU.
 
-The site ships design system tokens (`site/design-system.css`), ported from the design system source (`apps/portal/src/app/globals.css`). The tokens define the brand colors, surfaces, typography, spacing, radii, elevation and motion, plus dark-theme overrides under `html[data-theme="dark"]`. The site pages opt into them by using the same custom property names (`--paper`, `--ink`, `--soft`, `--red`) that the mapping block sets, and a light/dark toggle (`site/theme.js`, stored in `localStorage`) switches `data-theme` on the document element. Rust and CLI output keep their own styling; the design system applies to the web site. The site also has a redesign stylesheet (`site/site.css`) built on those tokens. Every page ends with the DAUST logo (`site/assets/logo-daust.png`) and the caption "Different by Daust".
+With [Nix](https://nixos.org), `nix build` makes the app and the command line tool, and `nix run . -- file.pdf` opens the app.
+
+## Command line
+
+```sh
+target/release/different info file.pdf --json
+target/release/different edit-text invoice.pdf --page 1 --match "Net 30" --text "Net 15" -o new.pdf
+target/release/different merge cover.pdf report.pdf:1-4 -o packet.pdf
+target/release/different sign file.pdf --cert signer.p12 --password-stdin -o signed.pdf
+```
+
+`different --help` lists every command. `different mcp` starts the local MCP server.
+
+## Website
+
+The site is static HTML in [`site/`](site), styled with DAUST's design tokens: navy `#153b6a`, orange `#ed8425`, Saira for headings and Montserrat for text, in light and dark. Build it into `site/dist`:
+
+```sh
+bash site/build.sh
+```
+
+## Repository
+
+| Path | What it holds |
+|---|---|
+| `apps/` | Desktop and browser app, command line tool, iOS, Android, Windows setup |
+| `crates/` | The engine: core, editing operations, OCR, export, signing, scanning, plugins |
+| `site/` | The website |
+| `packaging/` | Linux and Nix packaging |
+| `scripts/` | Build, packaging and check scripts |
+
+Before you contribute, read [AGENTS.md](AGENTS.md) for the project rules and [DESIGN.md](DESIGN.md) for the interface rules, then run `scripts/guardrails.sh`.
 
 ## License
 
-Licensed under either of [Apache License, Version 2.0](LICENSE-APACHE) or [MIT license](LICENSE-MIT), at your option.
+[MIT](LICENSE-MIT) or [Apache 2.0](LICENSE-APACHE), at your option.
