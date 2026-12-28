@@ -48,9 +48,7 @@ cp boot.js "$OUT/boot.js"
 cp og.png "$OUT/og.png"
 cp design-system.css "$OUT/design-system.css"
 cp site.css "$OUT/site.css"
-mkdir -p "$OUT/assets"
-cp assets/logo-daust.png "$OUT/assets/logo-daust.png"
-cp -R brand js models audio "$OUT/"
+cp -R brand fonts "$OUT/"
 
 # What only the web app can answer goes between <!--app--> and <!--/app-->: with no app in this
 # build, the pages drop it rather than link to a page that isn't there. The two lines go either
@@ -123,14 +121,13 @@ if [ -n "$APP" ]; then
 fi
 
 # Every page the host serves carries a CSP that allows nothing but this build's own files
-# ('wasm-unsafe-eval' is WebAssembly compile, not JS eval — used by the landing page's meshopt
-# decoder and the web app's wasm) and may not be framed. The host applies matching paths in sorted
+# (the web app's also WebAssembly compile, 'wasm-unsafe-eval', not JS eval) and may not be framed. The host applies matching paths in sorted
 # order and joins a header set twice, so the app's block unsets the pages' policy before setting
 # its own (a second policy would enforce both). The app's also lets in Google's sign-in script and
 # Drive's API, which only a launch from Google Drive loads (apps/desktop/src/drive).
 site_path="/${OUT#dist/}"
 {
-  printf '%s/*\n  Content-Security-Policy: %s\n' "$site_path" "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; img-src 'self' data: blob:; media-src 'self' blob:; style-src 'unsafe-inline'; connect-src 'self' data: blob:; frame-ancestors 'none'"
+  printf '%s/*\n  Content-Security-Policy: %s\n' "$site_path" "default-src 'self'; script-src 'self'; img-src 'self' data:; style-src 'self'; connect-src 'self'; frame-ancestors 'none'"
   if [ -n "$APP" ]; then
     printf '%s/*\n  ! Content-Security-Policy\n  Content-Security-Policy: %s\n' "$app_path" "default-src 'self'; script-src 'self' 'wasm-unsafe-eval' https://accounts.google.com/gsi/client; worker-src 'self'; img-src 'self' data:; media-src 'self' blob:; style-src 'unsafe-inline'; connect-src 'self' https://utachicodes.github.io https://accounts.google.com/gsi/ https://www.googleapis.com; frame-src https://accounts.google.com/gsi/; frame-ancestors 'none'"
   fi

@@ -1,5 +1,4 @@
-/* Design system tokens, ported from the design system source
-   Source: apps/portal/src/app/globals.css (:root and :root[data-theme="dark"]).
+/* DAUST's design tokens.
    Light tokens on :root, dark overrides under html[data-theme="dark"]. */
 
 :root {
@@ -185,16 +184,7 @@
   --tone-red-fg: #a5281b;
 }
 
-
-/* Map the design tokens onto the site's existing custom properties
-   (--paper, --ink, --soft, --red) so the dark theme restyles
-   the pages, which define their own custom properties. */
-:root {
-  --paper: var(--bg);
-  --ink: var(--fg1);
-  --soft: var(--fg3);
-  --red: var(--danger);
-}
+:root { --fill: var(--daust-navy); }
 
 html[data-theme="dark"] {
   --dt-row-line: #232c36;
@@ -221,8 +211,24 @@ html[data-theme="dark"] {
   --tone-green-fg: #7fd0a4;
   --tone-red-bg: #3f1d1a;
   --tone-red-fg: #f0a39a;
-  --paper: #141a21;
-  --ink: #f5f7f9;
-  --soft: #9da6ae;
-  --red: #e06557;
+  --bg: #0d141d;
+  --bg-subtle: #141a21;
+  --bg-tint: #1b2f4a;
+  --surface: #141d28;
+  --surface-2: #1b232c;
+  --surface-sunk: #10171f;
+  --border: #263241;
+  --border-strong: #3b4a5c;
+  --divider: #232c36;
+  --fg1: #f5f7f9;
+  --fg2: #bcc6d1;
+  --fg3: #9da6ae;
+  --fg-faint: #6c7884;
+  /* Navy is too dark to read on these surfaces: its light tints mark links and headings. */
+  --accent: #9dc0ee;
+  --accent-hover: #b9d0ee;
+  --accent-bg: #1b2f4a;
+  --fill: #2a5c9e;
+  --shadow-xs: 0 1px 2px rgba(0, 0, 0, .4);
+  --shadow-xl: 0 18px 50px rgba(0, 0, 0, .45);
 }

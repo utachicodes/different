@@ -18,12 +18,6 @@
     all('[data-pkg]').forEach(function (b) { b.setAttribute('aria-pressed', String(b.dataset.pkg === state.pkg)); });
     all('a[data-tpl]').forEach(function (a) { a.href = a.dataset.tpl.replace('{arch}', state.arch).replace('{pkg}', state.pkg); });
   }
-  function place() {
-    var tab = tabs.querySelector('[aria-selected="true"]');
-    tabs.style.setProperty('--tab-x', tab.offsetLeft + 'px');
-    tabs.style.setProperty('--tab-w', tab.offsetWidth + 'px');
-    tabs.dataset.measured = '';
-  }
   function pick(id) {
     all('.tabs [role="tab"]').forEach(function (t) {
       var on = t.dataset.os === id;
@@ -31,15 +25,12 @@
       t.tabIndex = on ? 0 : -1;
       document.getElementById(t.getAttribute('aria-controls')).toggleAttribute('data-active', on);
     });
-    place();
   }
   pick(os);
   render();
-  if (window.ResizeObserver) new ResizeObserver(place).observe(tabs);
   tabs.addEventListener('click', function (e) {
     var t = e.target.closest('[role="tab"]');
     if (!t) return;
-    tabs.dataset.animate = '';
     pick(t.dataset.os);
   });
   tabs.addEventListener('keydown', function (e) {
@@ -48,7 +39,6 @@
     var d = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0;
     if (i < 0 || !d) return;
     var next = list[(i + d + list.length) % list.length];
-    tabs.dataset.animate = '';
     pick(next.dataset.os);
     next.focus();
   });
@@ -68,28 +58,4 @@
     }
     render();
   });
-  try {
-    if (localStorage.getItem('different.trace')) {
-      document.body.classList.add('traced');
-      document.getElementById('trace').hidden = false;
-    }
-  } catch (e) {}
 })();
-
-if (!globalThis.GPUShaderStage) globalThis.GPUShaderStage = { VERTEX: 1, FRAGMENT: 2, COMPUTE: 4 };
-
-// Start the 3D office only after the controls have painted.
-const office = () => import('./js/main.js');
-if (window.PerformanceObserver?.supportedEntryTypes?.includes('paint')) {
-  const afterPaint = new PerformanceObserver((list) => {
-    if (list.getEntriesByName('first-contentful-paint').length) {
-      afterPaint.disconnect();
-      clearTimeout(deadline);
-      office();
-    }
-  });
-  const deadline = setTimeout(() => { afterPaint.disconnect(); office(); }, 1500);
-  afterPaint.observe({ type: 'paint', buffered: true });
-} else {
-  requestAnimationFrame(() => requestAnimationFrame(office));
-}
