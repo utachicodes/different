@@ -84,7 +84,7 @@ fn seeded_invalid_id(seed: u64, salt: u32) -> String {
 
 fn flatpak_ids(seed: u64) -> Vec<String> {
     let mut ids = Vec::new();
-    ids.push(format!("ly.anoma.{}", brand::NAME));
+    ids.push(format!("{}", brand::NAME));
     ids.push("org.example.my-app".into());
     ids.push("org.example.app".into());
     ids.push("org._foo.Bar_2".into());
@@ -587,7 +587,7 @@ fn valid_date(date: &str) -> bool {
 // ---- Metainfo ---------------------------------------------------------------------------------
 
 fn check_metainfo(root: &Path, bug: bool) -> Result<(), String> {
-    let id = format!("ly.anoma.{}", brand::NAME);
+    let id = format!("{}", brand::NAME);
     let path = root.join(format!("packaging/{id}.metainfo.xml"));
     let source = read_to_string(&path)?;
     let source = if bug {
@@ -832,7 +832,7 @@ fn desktop_locale(tag: &str) -> String {
 }
 
 fn check_desktop(root: &Path, bug: bool) -> Result<(), String> {
-    let path = root.join(format!("packaging/ly.anoma.{}.desktop", brand::NAME));
+    let path = root.join(format!("packaging/{}.desktop", brand::NAME));
     let source = read_to_string(&path)?;
     let source = if bug {
         // Planted regression: the desktop entry stops advertising PDF support.
@@ -846,7 +846,7 @@ fn check_desktop(root: &Path, bug: bool) -> Result<(), String> {
 fn validate_desktop(source: &str, root: &Path) -> Result<(), String> {
     let entries = parse_desktop_entry(source)?;
     let name = brand::NAME;
-    let expected_id = format!("ly.anoma.{name}");
+    let expected_id = format!("{name}");
     let expected_exec = format!("{}-desktop %F", name.to_ascii_lowercase());
     for (key, expected) in [
         ("Type", "Application".to_owned()),

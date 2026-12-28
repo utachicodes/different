@@ -76,7 +76,7 @@ mod tests {
 
     fn valid_ids() -> Vec<String> {
         vec![
-            format!("ly.anoma.{NAME}"),
+            format!("{NAME}"),
             "org.example.my-app".into(),
             "org._foo.Bar_2".into(),
             format!("org.example.{}", "a".repeat(243)),

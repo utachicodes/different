@@ -44,7 +44,7 @@ The product's name is **Different**, and it appears only in these places:
    caches).
 2. `apps/cli/Cargo.toml`: `[[bin]] name = "different"`.
 3. `README.md`: the title, and the command in its examples.
-4. `packaging/ly.anoma.Different.metainfo.xml` and `packaging/ly.anoma.Different.desktop`: the
+4. `packaging/Different.metainfo.xml` and `packaging/Different.desktop`: the
    upstream Flatpak/AppStream metadata (Flathub requires the reverse-DNS app ID in the filenames
    and entries).
 
@@ -55,7 +55,7 @@ error codes are plain words, and environment variables use the fixed prefix `REA
 instead of spelling it.
 
 **Rename checklist:** change `NAME` and `BUNDLE_ID` in `brand.rs`, the `[[bin]] name`, the
-README, and the two `packaging/ly.anoma.*` files; then `rg -i <old name>` should find nothing else.
+README, and the two `packaging/Different.*` files; then `rg -i <old name>` should find nothing else.
 
 **Don't name Adobe's PDF editor** in code, comments, tests, docs, scripts, commit messages or branch
 names: say what the behaviour is, or name another app (Preview, Evince, Word) where a precedent matters.
@@ -67,5 +67,5 @@ Keep the desktop and CLI versions equal. For each version write `docs/releases/<
 one `# title`, then up to four `##` sections of one to four `- ` bullets each. Use plain language
 for people using the app, no commit dumps or emoji. `scripts/guardrails.sh` caps headings at 60
 characters and bullets at 140. GitHub Releases and the in-app What’s new screen share this file.
-Update the first `<release>` entry in `packaging/ly.anoma.Different.metainfo.xml` to match the same
+Update the first `<release>` entry in `packaging/Different.metainfo.xml` to match the same
 version and date; `scripts/guardrails.sh` checks it.

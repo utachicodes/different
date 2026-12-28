@@ -1,12 +1,12 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- Copyright 2026 Anomaly Innovations, Inc. -->
 <component type="desktop-application">
-  <id>ly.anoma.Different</id>
+  <id>Different</id>
   <metadata_license>CC0-1.0</metadata_license>
   <project_license>MIT OR Apache-2.0</project_license>
   <name>Different</name>
   <summary>Fast native PDF reader and editor</summary>
-  <developer id="ly.anoma">
+  <developer id="Different">
     <name>Anomaly Innovations, Inc.</name>
   </developer>
   <description>
@@ -21,7 +21,7 @@
     </ul>
     <p>The interface is translated into 15 languages.</p>
   </description>
-  <launchable type="desktop-id">ly.anoma.Different.desktop</launchable>
+  <launchable type="desktop-id">Different.desktop</launchable>
   <url type="homepage">https://utachicodes.github.io/different</url>
   <url type="bugtracker">https://github.com/utachicodes/different/issues</url>
   <url type="vcs-browser">https://github.com/utachicodes/different</url>
