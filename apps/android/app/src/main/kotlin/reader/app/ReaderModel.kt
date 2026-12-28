@@ -2029,6 +2029,9 @@ class ReaderModel(app: Application) : AndroidViewModel(app) {
     @Volatile
     private var exportCancel: Cancel? = null
 
+    /** The tool the document was picked for on Home ([HomeTool]), on once its pages show (ReaderScreen). */
+    val startTool = MutableStateFlow<HomeTool?>(null)
+
     /** Export in the More menu. */
     fun askExport() {
         if (doc != null) _export.value = Export()

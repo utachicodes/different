@@ -17,6 +17,8 @@ class ReaderApp : Application(), CameraXConfig.Provider {
             StrictMode.setThreadPolicy(StrictMode.ThreadPolicy.Builder().detectDiskReads().detectDiskWrites().detectNetwork().penaltyLog().build())
             StrictMode.setVmPolicy(StrictMode.VmPolicy.Builder().detectLeakedClosableObjects().detectActivityLeaks().penaltyLog().build())
         }
+        // Light until the person chooses otherwise, as DAUST's own apps are.
+        AppAppearance.begin(this)
         // Settings ▸ Debug logs, when on: the process's log to a file, from a thread of its own.
         DebugLogs.resume(this)
         // Clips the last process wrote out for Save media…: gone, from a thread of their own.

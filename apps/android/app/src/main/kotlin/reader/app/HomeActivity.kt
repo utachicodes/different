@@ -19,6 +19,8 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.annotation.DrawableRes
+import androidx.annotation.StringRes
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
@@ -38,11 +40,13 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -60,23 +64,27 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
-import androidx.compose.material3.SwipeToDismissBox
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -125,15 +133,16 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.content.FileProvider
 import androidx.core.content.edit
-import androidx.core.net.toUri
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import java.io.File
 import kotlin.math.roundToInt
@@ -144,13 +153,16 @@ import reader.app.ui.LocalTokens
 import reader.app.ui.MainButton
 import reader.app.ui.Menu
 import reader.app.ui.NeutralButton
+import reader.app.ui.OnOrange
+import reader.app.ui.Orange
 import reader.app.ui.ReaderTheme
+import reader.app.ui.Saira
 import reader.app.ui.tabularDigits
 
 /**
- * Home: what was read lately and where it stopped, a scan in progress, the Scans folder, and Open
- * and Scan (direction A, "Quiet": Rune's look, the one main action in the contrast fill). With
- * nothing yet, it says so and offers Open a PDF, Scan a document and Try a sample.
+ * Home, as the desktop's start screen: a card to open a PDF, a scan in progress, what was read lately and
+ * where it stopped, then the tools as tiles, each asking for its PDF first. Beside it the Scans folder and
+ * every PDF, with Open and Scan in the bar under them.
  */
 class HomeActivity : ComponentActivity() {
     // Ctrl+F (a keyboard): All PDFs, its search box focused.
@@ -210,8 +222,9 @@ private fun Home() {
         onPauseOrDispose { job.cancel() }
     }
 
-    fun read(uri: Uri) {
+    fun read(uri: Uri, tool: HomeTool? = null) {
         val intent = Intent(context, ReaderActivity::class.java).setData(uri)
+        tool?.let { intent.putExtra(HomeTool.EXTRA, it.name) }
         // Passing on a grant we no longer hold (another app's, gone with its activity) throws; the
         // reader then opens the copy it kept.
         val held = context.checkCallingOrSelfUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) == PackageManager.PERMISSION_GRANTED
@@ -219,14 +232,21 @@ private fun Home() {
         context.startActivity(intent)
     }
 
+    // The tool the picker is open for (a tile's), none for Open.
+    var picking by rememberSaveable { mutableStateOf<HomeTool?>(null) }
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
             // Kept across restarts, so the recent list can open it again.
             keepAccess(context.contentResolver, uri)
-            read(uri)
+            read(uri, picking)
         }
+        picking = null
     }
-    val open = { pick.launch(FileNames.OPEN_PDF_MIME_TYPES) }
+    val openFor = { tool: HomeTool? ->
+        picking = tool
+        pick.launch(FileNames.OPEN_PDF_MIME_TYPES)
+    }
+    val open = { openFor(null) }
     val scan = { context.startActivity(ScanActivity.intent(context)) }
     val settings = { context.startActivity(Intent(context, SettingsActivity::class.java)) }
     val sample: () -> Unit = { scope.launch { read(withContext(Dispatchers.IO) { sampleCopy(context) }) } }
@@ -356,8 +376,10 @@ private fun Home() {
     val wide = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.width.toDp() } >= 600.dp
     // Large text puts the bottom bar's buttons one above the other: the list keeps clear of it.
     val stacked = LocalDensity.current.fontScale > 1.3f
-    val clear = if (wide) 24.dp else if (stacked) 200.dp else 96.dp
-    Box(Modifier.fillMaxSize().background(t.bgBase)) {
+    // Recents has its card and tiles, the other tabs the bar.
+    val bar = tab != 0 && any
+    val clear = if (wide || !bar) 24.dp else if (stacked) 200.dp else 96.dp
+    Box(Modifier.fillMaxSize().background(if (tab == 0) t.layer01 else t.bgBase)) {
         val name = stringResource(R.string.app_name)
         // Wide, the search, the tabs and the lists in one column, their left edges lined up (the lists alone were
         // centred under a search and tabs across the whole window).
@@ -366,7 +388,7 @@ private fun Home() {
             // (its window title, and the pane's for TalkBack), unshown.
             Row(Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(start = 16.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 SearchField(query, searchFocus, Modifier.weight(1f).padding(end = 4.dp)) { query = it }
-                if (wide && any) {
+                if (wide && bar) {
                     // As tall as the search beside them (an outlined field's 56).
                     NeutralButton(stringResource(R.string.scan_document), scan, Modifier.heightIn(min = 56.dp), icon = R.drawable.ic_scan)
                     Spacer(Modifier.width(8.dp))
@@ -406,11 +428,7 @@ private fun Home() {
                     }
                     if (s.scans.isNotEmpty()) AnnounceCount(query, scans.size)
                 }
-                !any -> FirstRun(s.offerDefault, open, scan, sample, onSetUp = settings, onCloseOffer = {
-                    shown = Shown(s.recents, s.drafts, s.scans, false)
-                    scope.launch(Dispatchers.IO) { Prefs.prefs(context, Prefs.APP).edit { putBoolean(Prefs.DEFAULT_OFFER_CLOSED, true) } }
-                })
-                else -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+                else -> Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
                     val shownRecents = s.recents.filter { matches(it.name) && !hidden(it.uri) }
                     // A draft that wasn't there (a scan closed before its pages went anywhere): the list
                     // goes to the top, its card in full view. Left where it was, the list keeps its first
@@ -424,7 +442,8 @@ private fun Home() {
                     }
                     // Scrolling closes a recent's uncovered Remove.
                     LaunchedEffect(list.isScrollInProgress) { if (list.isScrollInProgress) swiped = null }
-                    LazyColumn(Modifier.widthIn(max = COLUMN).fillMaxSize(), state = list, contentPadding = PaddingValues(bottom = clear)) {
+                    LazyColumn(Modifier.widthIn(max = COLUMN).fillMaxWidth().weight(1f), state = list, contentPadding = PaddingValues(bottom = clear + if (!any && s.offerDefault) 0.dp else WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding())) {
+                        if (q.isEmpty()) item(key = "open") { OpenCard(open, sample.takeIf { !any }) }
                         // A scan in progress has no name to match: shown while nothing is searched.
                         if (q.isEmpty()) items(s.drafts, key = { "scan:" + it.first.id }) { (d, thumb) ->
                             ResumeCard(d, thumb, wide, onResume = { context.startActivity(ScanActivity.resume(context, d.id)) }, onDiscard = {
@@ -434,7 +453,11 @@ private fun Home() {
                         }
                         if (shownRecents.isNotEmpty()) item(key = "recent") { Header(stringResource(R.string.recent)) }
                         if (q.isNotEmpty() && shownRecents.isEmpty()) item(key = "none") { NoMatch(q) }
-                        items(shownRecents, key = { it.uri.toString() }) { r ->
+                        itemsIndexed(shownRecents, key = { _, r -> r.uri.toString() }) { i, r ->
+                            // One white card of them all: its corners on the first and the last.
+                            val top = if (i == 0) CARD else 0.dp
+                            val foot = if (i == shownRecents.lastIndex) CARD else 0.dp
+                            Box(Modifier.padding(horizontal = 16.dp).clip(RoundedCornerShape(top, top, foot, foot))) {
                             // A tap while a Remove is uncovered closes it (as the tap that would read a document).
                             Row(r, thumbs[r.uri], swiped == r.uri, onSwiped = { swiped = if (it) r.uri else null }, onOpen = { if (swiped != null) swiped = null else read(r.uri) }, onShare = shareable(r.uri)?.let { u -> { share(u) } }, onRename = {
                                 renameError = null
@@ -449,9 +472,15 @@ private fun Home() {
                                 shown = Shown(s.recents - r, s.drafts, s.scans, s.offerDefault)
                                 scope.launch(Dispatchers.IO) { recents.hide(r.uri) }
                             })
+                            }
                         }
+                        if (q.isEmpty()) item(key = "tools") { Tools(wide, openFor, scan) }
                     }
                     AnnounceCount(query, shownRecents.size)
+                    if (!any && s.offerDefault) DefaultOffer(onSetUp = settings, onClose = {
+                        shown = Shown(s.recents, s.drafts, s.scans, false)
+                        scope.launch(Dispatchers.IO) { Prefs.prefs(context, Prefs.APP).edit { putBoolean(Prefs.DEFAULT_OFFER_CLOSED, true) } }
+                    })
                 }
             }
         }
@@ -471,8 +500,8 @@ private fun Home() {
                 Modifier.align(Alignment.BottomCenter).windowInsetsPadding(WindowInsets.navigationBars).padding(start = 16.dp, end = 16.dp, bottom = clear - 8.dp),
             )
         }
-        // Open and Scan within the thumb's reach, once there are documents (a phone).
-        if (any && !wide) {
+        // Open and Scan within the thumb's reach, on Scans and All PDFs once there are documents (a phone).
+        if (bar && !wide) {
             Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().background(t.bgBase)) {
                 Box(Modifier.fillMaxWidth().height(1.dp).background(t.borderMuted))
                 // Side by side; one above the other once large text wouldn't fit them so.
@@ -493,63 +522,107 @@ private fun Home() {
     }
 }
 
+/** A tool on Home's tiles that works on a document: it's asked for first, and the tool is on as it shows. */
+enum class HomeTool(@StringRes val label: Int, @DrawableRes val icon: Int) {
+    SIGN(R.string.sign, R.drawable.ic_r_sign),
+    HIGHLIGHT(R.string.highlight, R.drawable.ic_r_highlight),
+    DRAW(R.string.draw, R.drawable.ic_r_draw),
+    REDUCE(R.string.reduce_file_size, R.drawable.ic_m_reduce),
+    WORD(R.string.export_to_word, R.drawable.ic_m_export);
+
+    companion object {
+        /** The tool's name, in the intent that opens the reader. */
+        const val EXTRA = "home.tool"
+
+        fun of(intent: Intent): HomeTool? = intent.getStringExtra(EXTRA)?.let { name -> entries.firstOrNull { it.name == name } }
+    }
+}
+
+/** Home's cards' corners. */
+private val CARD = 16.dp
+
 /**
- * Nothing to read yet: what goes here, then Open a PDF (the contrast fill), Scan a document and Try
- * a sample, centred in the space above the offer ([EmptyBlock]). Below, until it's done or closed,
- * the line offering to open PDFs from other apps (Android can't make the app the default by
- * itself: Set up leads to the steps), set off by a hairline as the bar of Open and Scan is.
+ * The logo, then the card that opens a PDF, in the theme colour: orange for its button; with nothing read yet, a
+ * [sample] beside it.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun FirstRun(offerDefault: Boolean, open: () -> Unit, scan: () -> Unit, sample: () -> Unit, onSetUp: () -> Unit, onCloseOffer: () -> Unit) {
+private fun OpenCard(open: () -> Unit, sample: (() -> Unit)?) {
     val t = LocalTokens.current
-    val context = LocalContext.current
-    // Only here, with nothing at all to list (the first start, every recent removed): the logo over the words and
-    // the maker's wordmark at the foot, both the text's ink dimmed (the desktop's), never the theme colour. A short window
-    // (a phone on its side) has a smaller logo and no wordmark, as the keyboard up has none: nothing crowds the buttons.
     val dark = t.bgBase.luminance() < 0.5f
-    val tall = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.height.toDp() } >= 560.dp
     val maker = stringResource(R.string.maker)
-    val makerUrl = stringResource(R.string.maker_url)
-    Column(Modifier.fillMaxSize()) {
-        EmptyBlock(Modifier.weight(1f)) {
-            Icon(
-                painterResource(R.drawable.ic_brand_logo), null,
-                Modifier.widthIn(max = if (tall) 240.dp else 160.dp).fillMaxWidth().aspectRatio(1619f / 295f),
-                tint = t.text.copy(alpha = if (dark) 0.08f else 0.07f),
-            )
-            Spacer(Modifier.height(28.dp))
-            Text(stringResource(R.string.nothing_to_read), Modifier.semantics { heading() }, style = MaterialTheme.typography.titleLarge, color = t.text, textAlign = TextAlign.Center)
-            Spacer(Modifier.height(8.dp))
-            Text(stringResource(R.string.nothing_to_read_body_scan), style = MaterialTheme.typography.bodyLarge, color = t.textMuted, textAlign = TextAlign.Center)
-            Spacer(Modifier.height(24.dp))
-            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                MainButton(stringResource(R.string.open_a_pdf), open, Modifier.fillMaxWidth(), icon = R.drawable.ic_plus)
-                NeutralButton(stringResource(R.string.scan_document), scan, Modifier.fillMaxWidth(), icon = R.drawable.ic_scan)
-                NeutralButton(stringResource(R.string.try_sample), sample, Modifier.fillMaxWidth(), icon = R.drawable.ic_document)
-            }
-        }
-        // Its foot 20 above the offer's row, else above the navigation bar; a 48 dp target around it.
-        if (tall && !WindowInsets.isImeVisible) {
-            Box(
-                Modifier.align(Alignment.CenterHorizontally).then(if (offerDefault) Modifier else Modifier.windowInsetsPadding(WindowInsets.navigationBars)).padding(bottom = 10.dp)
-                    .clip(MaterialTheme.shapes.small).clickable(role = Role.Button) {
-                        runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, makerUrl.toUri()).addCategory(Intent.CATEGORY_BROWSABLE)) }
+    Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 8.dp)) {
+        Icon(painterResource(R.drawable.ic_brand_logo), maker, Modifier.width(128.dp).aspectRatio(1619f / 295f), tint = if (dark) Color.White else Color(0xFF153B6A))
+        Spacer(Modifier.height(16.dp))
+        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(t.contrast).padding(20.dp)) {
+            Text(stringResource(R.string.open_a_pdf), Modifier.semantics { heading() }, style = MaterialTheme.typography.titleLarge.copy(fontFamily = Saira, fontWeight = FontWeight.Bold, fontSize = 28.sp, lineHeight = 34.sp), color = t.onContrast)
+            Spacer(Modifier.height(6.dp))
+            Text(stringResource(R.string.nothing_to_read_body_scan), style = MaterialTheme.typography.bodyMedium, color = t.onContrast.copy(alpha = 0.8f))
+            Spacer(Modifier.height(18.dp))
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(open, Modifier.heightIn(min = 48.dp), shape = CircleShape, colors = ButtonDefaults.buttonColors(containerColor = Orange, contentColor = OnOrange)) {
+                    Icon(painterResource(R.drawable.ic_r_file_open), null, Modifier.size(20.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text(stringResource(R.string.open_a_pdf), style = MaterialTheme.typography.labelLarge)
+                }
+                if (sample != null) {
+                    OutlinedButton(sample, Modifier.heightIn(min = 48.dp), shape = CircleShape, colors = ButtonDefaults.outlinedButtonColors(contentColor = t.onContrast), border = BorderStroke(1.dp, t.onContrast.copy(alpha = 0.45f))) {
+                        Text(stringResource(R.string.try_sample), style = MaterialTheme.typography.labelLarge)
                     }
-                    .semantics { contentDescription = maker }.padding(horizontal = 8.dp, vertical = 10.dp),
-            ) {
-                Icon(painterResource(R.drawable.ic_daust_wordmark), null, Modifier.size(88.dp, 16.dp), tint = t.text.copy(alpha = if (dark) 0.22f else 0.26f))
-            }
-        }
-        if (offerDefault) {
-            Box(Modifier.fillMaxWidth().height(1.dp).background(t.borderMuted))
-            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                Row(Modifier.widthIn(max = COLUMN).fillMaxWidth().windowInsetsPadding(WindowInsets.navigationBars).padding(start = 24.dp, end = 8.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(stringResource(R.string.default_offer, stringResource(R.string.app_name)), Modifier.weight(1f).padding(end = 8.dp), style = MaterialTheme.typography.bodyMedium, color = t.textMuted)
-                    TextButton(onClick = onSetUp, modifier = Modifier.heightIn(min = 48.dp)) { Text(stringResource(R.string.set_up), style = MaterialTheme.typography.labelLarge, color = t.text) }
-                    IconButton(onClick = onCloseOffer) { Icon(painterResource(R.drawable.ic_close), stringResource(R.string.close), Modifier.size(18.dp), tint = t.icon) }
                 }
             }
+        }
+    }
+}
+
+/** The tools, a tile each: three across (six on a wide window, two at the largest font sizes). */
+@Composable
+private fun Tools(wide: Boolean, pick: (HomeTool) -> Unit, scan: () -> Unit) {
+    val columns = if (LocalDensity.current.fontScale > 1.3f) 2 else if (wide) 6 else 3
+    val tiles = HomeTool.entries.map { Triple(it.label, it.icon) { pick(it) } } + Triple(R.string.scan_document, R.drawable.ic_r_scan, scan)
+    Column {
+        Header(stringResource(R.string.menu_tools))
+        Spacer(Modifier.height(4.dp))
+        Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            for (line in tiles.chunked(columns)) {
+                // Every tile of a line as tall as its tallest.
+                Row(Modifier.height(IntrinsicSize.Max), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    for ((label, icon, press) in line) Tile(stringResource(label), icon, Modifier.weight(1f).fillMaxHeight(), press)
+                    repeat(columns - line.size) { Spacer(Modifier.weight(1f)) }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Tile(name: String, @DrawableRes icon: Int, modifier: Modifier, press: () -> Unit) {
+    val t = LocalTokens.current
+    val shape = RoundedCornerShape(CARD)
+    Column(
+        modifier.heightIn(min = 112.dp).clip(shape).background(t.bgBase).border(1.dp, t.borderMuted, shape).clickable(role = Role.Button, onClick = press).padding(horizontal = 6.dp, vertical = 14.dp),
+        verticalArrangement = Arrangement.Center,
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Box(Modifier.size(42.dp).background(t.layer02, CircleShape), contentAlignment = Alignment.Center) { Icon(painterResource(icon), null, Modifier.size(21.dp), tint = t.textAccent) }
+        Spacer(Modifier.height(8.dp))
+        Text(name, style = MaterialTheme.typography.labelSmall, color = t.text, textAlign = TextAlign.Center)
+    }
+}
+
+/**
+ * Until it's done or closed, the line offering to open PDFs from other apps (Android can't make the app the
+ * default by itself: Set up leads to the steps), set off by a hairline.
+ */
+@Composable
+private fun DefaultOffer(onSetUp: () -> Unit, onClose: () -> Unit) {
+    val t = LocalTokens.current
+    Column(Modifier.background(t.bgBase), horizontalAlignment = Alignment.CenterHorizontally) {
+        Box(Modifier.fillMaxWidth().height(1.dp).background(t.borderMuted))
+        Row(Modifier.widthIn(max = COLUMN).fillMaxWidth().windowInsetsPadding(WindowInsets.navigationBars).padding(start = 24.dp, end = 8.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(stringResource(R.string.default_offer, stringResource(R.string.app_name)), Modifier.weight(1f).padding(end = 8.dp), style = MaterialTheme.typography.bodyMedium, color = t.textMuted)
+            TextButton(onClick = onSetUp, modifier = Modifier.heightIn(min = 48.dp)) { Text(stringResource(R.string.set_up), style = MaterialTheme.typography.labelLarge, color = t.text) }
+            IconButton(onClick = onClose) { Icon(painterResource(R.drawable.ic_close), stringResource(R.string.close), Modifier.size(18.dp), tint = t.icon) }
         }
     }
 }
@@ -578,7 +651,7 @@ private val EMPTY = 320.dp
 @Composable
 private fun Header(text: String) {
     val t = LocalTokens.current
-    Text(text, Modifier.fillMaxWidth().semantics { heading() }.padding(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 4.dp), style = MaterialTheme.typography.labelLarge, color = t.textMuted)
+    Text(text, Modifier.fillMaxWidth().semantics { heading() }.padding(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 4.dp), style = MaterialTheme.typography.titleMedium, color = t.textAccent)
 }
 
 /**
@@ -601,7 +674,7 @@ private fun ResumeCard(d: ScanDraft, thumb: ImageBitmap?, wide: Boolean, onResum
             }
         }
     }
-    Surface(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), shape = MaterialTheme.shapes.small, color = t.layer01, border = BorderStroke(1.dp, t.border)) {
+    Surface(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), shape = RoundedCornerShape(CARD), color = t.bgBase, border = BorderStroke(1.dp, t.border)) {
         Column(Modifier.clickable(onClick = onResume).padding(start = 12.dp, top = 12.dp, bottom = 12.dp, end = 4.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.size(width = 36.dp, height = 48.dp).background(Color.White).border(1.dp, t.border), contentAlignment = Alignment.Center) {

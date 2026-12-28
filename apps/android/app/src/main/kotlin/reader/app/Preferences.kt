@@ -55,7 +55,14 @@ enum class Appearance { SYSTEM, LIGHT, DARK }
  * and read once, the first time a screen needs it.
  */
 object AppAppearance {
-    fun get(context: Context): Appearance = runCatching { Appearance.valueOf(Prefs.prefs(context, Prefs.APP).getString(Prefs.APPEARANCE, null) ?: "SYSTEM") }.getOrDefault(Appearance.SYSTEM)
+    fun get(context: Context): Appearance = runCatching { Appearance.valueOf(Prefs.prefs(context, Prefs.APP).getString(Prefs.APPEARANCE, null) ?: "LIGHT") }.getOrDefault(Appearance.LIGHT)
+
+    /** The first run: light, told to the system once (from Android 12 it keeps the choice). Off the main thread. */
+    fun begin(context: Context) {
+        if (Build.VERSION.SDK_INT >= 31) thread(name = "appearance") {
+            if (!Prefs.prefs(context, Prefs.APP).contains(Prefs.APPEARANCE)) set(context, Appearance.LIGHT)
+        }
+    }
 
     fun set(context: Context, a: Appearance) {
         Prefs.prefs(context, Prefs.APP).edit { putString(Prefs.APPEARANCE, a.name) }

@@ -742,6 +742,20 @@ private fun Reading(model: ReaderModel, name: String, pages: Pages, onBack: () -
         val p = pageState.intValue
         signing = SignAt(p, null, view?.visibleMiddle(p))
     }
+    // Picked for a tool on Home: on once there's an edit session to use it in (Export needs none).
+    val startTool by model.startTool.collectAsStateWithLifecycle()
+    LaunchedEffect(startTool, edits != null) {
+        val tool = startTool ?: return@LaunchedEffect
+        if (edits == null && tool != HomeTool.WORD) return@LaunchedEffect
+        model.startTool.value = null
+        when (tool) {
+            HomeTool.SIGN -> signHere()
+            HomeTool.HIGHLIGHT -> mode = ON_HIGHLIGHT
+            HomeTool.DRAW -> mode = ON_DRAW
+            HomeTool.REDUCE -> model.askReduce()
+            HomeTool.WORD -> model.askExport()
+        }
+    }
     val dockRoom = with(density) { dockGap.roundToPx() }
     val openContents = {
         model.loadOutline()

@@ -79,6 +79,7 @@ class ReaderActivity : ComponentActivity() {
         // The rest of a share went to the recent list the first time.
         if (savedInstanceState == null) {
             phone.queue(uris.drop(1))
+            phone.startTool.value = HomeTool.of(intent)
             scanned(intent)?.let { phone.addResumedScans(it, uris.first()) }
         }
         needsHome = computeNeedsHome()
@@ -106,7 +107,7 @@ class ReaderActivity : ComponentActivity() {
      * over in a new tab beside them. Back closes the only tab, or goes Home keeping them.
      */
     private fun tabbed(saved: Bundle?, uris: List<Uri>) {
-        if (!tabs.begin(restore = saved != null, uris, scans = if (saved == null) scanned(intent) else null)) return finish()
+        if (!tabs.begin(restore = saved != null, uris, scans = if (saved == null) scanned(intent) else null, tool = if (saved == null) HomeTool.of(intent) else null)) return finish()
         setContent {
             ReaderTheme {
                 TabbedReader(tabs, onNew = ::pickNew, onOpenInGroup = ::pickInto, onEmpty = ::leaveToHome) { m, strip, rail ->
@@ -157,9 +158,10 @@ class ReaderActivity : ComponentActivity() {
         val uris = documents(intent)
         if (uris.isEmpty()) return
         // A tablet's reader made again restores its tabs, not the intent.
-        if (tabbed) return tabs.open(uris.first(), rest = uris.drop(1), scans = scanned(intent))
+        if (tabbed) return tabs.open(uris.first(), rest = uris.drop(1), scans = scanned(intent), tool = HomeTool.of(intent))
         setIntent(intent)
         phone.switchTo(uris.first())
+        phone.startTool.value = HomeTool.of(intent)
         phone.queue(uris.drop(1))
         scanned(intent)?.let { phone.addResumedScans(it, uris.first()) }
         needsHome = computeNeedsHome()

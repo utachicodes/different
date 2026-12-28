@@ -15,6 +15,7 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
@@ -132,11 +133,34 @@ internal fun themed(base: Tokens, c: ThemeColor?, dark: Boolean): Tokens {
     // Its accent, as msg-bot's: on the chrome in the appearance's tone, on paper (the selection,
     // fields, the picked pages' fill) in light's.
     val accent = if (dark) c.accentDark else c.accentLight
-    return base.copy(
+    return (if (c == ThemeColor.DAUST) cool(base, dark) else base).copy(
         contrast = fill, onContrast = c.ink, switchOn = fill, switchKnob = c.ink,
         accent = c.accentLight, textAccent = accent, focus = accent, active = accent, selection = c.accentLight.copy(alpha = 0.25f),
     )
 }
+
+/**
+ * DAUST's own colour takes its navy into the neutrals too, as the desktop's (chrome.rs `kit`): each at about the
+ * lightness of the grey it replaces, so contrast holds.
+ */
+private fun cool(t: Tokens, dark: Boolean) = if (dark) {
+    t.copy(
+        bgBase = Color(0xFF111B29), bgDeep = Color(0xFF0A121D), layer01 = Color(0xFF1A2738), layer02 = Color(0xFF233247), layer03 = Color(0xFF2E4059),
+        text = Color(0xFFF5F7F9), textMuted = Color(0xFFAEBAC8), textFaint = Color(0xFF8390A0), surround = Color(0xFF0A121D),
+    )
+} else {
+    t.copy(
+        bgDeep = Color(0xFFEEF2F7), layer01 = Color(0xFFF1F4F8), layer02 = Color(0xFFE9EEF4), layer03 = Color(0xFFE1E8F0),
+        text = Color(0xFF141A21), textMuted = Color(0xFF4D5965), textFaint = Color(0xFF6C7884), surround = Color(0xFFE9EEF4),
+    )
+}
+
+/** DAUST's orange, for a screen's one main action on navy, and what's on it (7.0:1). */
+val Orange = Color(0xFFED8425)
+val OnOrange = Color(0xFF141A21)
+
+/** DAUST's display face, for Home's heading. */
+val Saira = FontFamily(Font(R.font.saira_bold, FontWeight.Bold))
 
 /**
  * The accent on paper in light or dark (the pages, reading mode's column): a theme colour's light
@@ -193,7 +217,8 @@ fun ReaderTheme(content: @Composable () -> Unit) {
     }
     val colour = AppThemeColor.current(LocalContext.current)
     val t = themed(if (dark) DarkTokens else LightTokens, colour, dark)
-    MaterialTheme(colorScheme = if (dark) darkScheme else lightScheme, typography = typography, shapes = shapes) {
+    val colours = remember(t, dark) { scheme(t, if (dark) darkColorScheme() else lightColorScheme()) }
+    MaterialTheme(colorScheme = colours, typography = typography, shapes = shapes) {
         // A text field's handles and selection in the accent.
         val selection = TextSelectionColors(handleColor = t.textAccent, backgroundColor = t.textAccent.copy(alpha = 0.4f))
         CompositionLocalProvider(LocalTokens provides t, LocalTextSelectionColors provides selection, content = content)
@@ -207,10 +232,6 @@ fun TokensTheme(t: Tokens, dark: Boolean, content: @Composable () -> Unit) {
         CompositionLocalProvider(LocalTokens provides t, content = content)
     }
 }
-
-// Made once, not on each recomposition of the theme.
-private val lightScheme = scheme(LightTokens, lightColorScheme())
-private val darkScheme = scheme(DarkTokens, darkColorScheme())
 
 /**
  * The one main action of a screen: Rune's contrast fill and its text (or the theme colour's).

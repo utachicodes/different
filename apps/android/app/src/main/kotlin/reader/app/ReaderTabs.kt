@@ -75,7 +75,7 @@ class ReaderTabs(app: Application) : AndroidViewModel(app) {
      * Made again with this model alive (a configuration change), it's all there already. [scans]: a scan draft handed
      * over with the document (ReaderModel.addResumedScans).
      */
-    fun begin(restore: Boolean, uris: List<Uri>, scans: String? = null): Boolean {
+    fun begin(restore: Boolean, uris: List<Uri>, scans: String? = null, tool: HomeTool? = null): Boolean {
         if (begun) return true
         begun = true
         if (restore) {
@@ -83,7 +83,7 @@ class ReaderTabs(app: Application) : AndroidViewModel(app) {
             if (!strip?.tabs.isNullOrEmpty()) return true
             strip = null
         }
-        open(uris.firstOrNull() ?: return false, rest = uris.drop(1), scans = scans)
+        open(uris.firstOrNull() ?: return false, rest = uris.drop(1), scans = scans, tool = tool)
         return true
     }
 
@@ -92,7 +92,7 @@ class ReaderTabs(app: Application) : AndroidViewModel(app) {
      * it; [rest]: the other files of a share, into the recent list as a phone's go; [scans]: a scan draft for it, its
      * pages added once it's open.
      */
-    fun open(uri: Uri, link: GoToRTarget? = null, rest: List<Uri> = emptyList(), scans: String? = null, group: Long? = null) {
+    fun open(uri: Uri, link: GoToRTarget? = null, rest: List<Uri> = emptyList(), scans: String? = null, group: Long? = null, tool: HomeTool? = null) {
         viewModelScope.launch {
             // The provider's name, a call to another process, off the main thread.
             val title = withContext(Dispatchers.IO) { displayName(getApplication(), recents, uri) }
@@ -102,6 +102,7 @@ class ReaderTabs(app: Application) : AndroidViewModel(app) {
             remote = null
             if (group != null) strip?.active?.let { send(Tabs.Event.SetGroup(it, group)) }
             active?.queue(rest)
+            tool?.let { active?.startTool?.value = it }
             scans?.let { active?.addResumedScans(it, uri) }
         }
     }
