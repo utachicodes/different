@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Different: free, open source PDF viewer and editor</title>
 <meta name="description" content="A free, open source PDF viewer and editor for macOS, Windows, Linux and the web. Mark up, fill forms, sign, edit pages and OCR scans. Also a CLI and an MCP server for agents. No AI features.">
-<meta name="theme-color" content="#153b6a">
+<meta name="theme-color" content="#ffffff">
 <link rel="canonical" href="%SITE_URL%/" />
 <link rel="icon" href="./favicon-32.png" sizes="32x32" type="image/png" />
 <link rel="icon" href="./favicon.svg" type="image/svg+xml" />
@@ -19,8 +19,8 @@
 <meta property="og:url" content="%SITE_URL%/" />
 <meta property="og:title" content="Different: free, open source PDF viewer and editor" />
 <meta property="og:description" content="A free, open source PDF viewer and editor for macOS, Windows, Linux and the web. Mark up, fill forms, sign, edit pages and OCR scans. Also a CLI and an MCP server for agents. No AI features." />
-<meta property="og:image" content="%SITE_URL%/og.png?v=3" />
-<meta property="og:image:secure_url" content="%SITE_URL%/og.png?v=3" />
+<meta property="og:image" content="%SITE_URL%/og.png?v=4" />
+<meta property="og:image:secure_url" content="%SITE_URL%/og.png?v=4" />
 <meta property="og:image:type" content="image/png" />
 <meta property="og:image:width" content="1200" />
 <meta property="og:image:height" content="630" />
@@ -28,7 +28,7 @@
 <meta name="twitter:card" content="summary_large_image" />
 <meta name="twitter:title" content="Different: free, open source PDF viewer and editor" />
 <meta name="twitter:description" content="A free, open source PDF viewer and editor for macOS, Windows, Linux and the web. Mark up, fill forms, sign, edit pages and OCR scans. Also a CLI and an MCP server for agents. No AI features." />
-<meta name="twitter:image" content="%SITE_URL%/og.png?v=3" />
+<meta name="twitter:image" content="%SITE_URL%/og.png?v=4" />
 <meta name="twitter:image:alt" content="Different, read and edit PDFs, with the DAUST logo." />
 <script type="application/ld+json">
 {
@@ -70,8 +70,8 @@
         "priceCurrency": "USD"
       },
       "description": "Free, open source, local-first PDF viewer and editor built in Rust. Edit text in place, annotate, fill and author forms, sign, permanently redact, run offline OCR, compare documents, export to Markdown, Word and Excel, sign with certificates and verify PAdES signatures, and automate via 91 CLI commands and a built-in MCP server. No account, no uploads and no built-in AI features.",
-      "image": "%SITE_URL%/og.png?v=3",
-      "screenshot": "%SITE_URL%/og.png?v=3",
+      "image": "%SITE_URL%/og.png?v=4",
+      "screenshot": "%SITE_URL%/og.png?v=4",
       "featureList": [
         "Fast GPU and CPU tile PDF rendering with tabs, outline, layers and Read Mode",
         "In-place PDF content-stream text editing preserving original fonts",
@@ -104,7 +104,7 @@
 </head>
 <body>
 <header class="header">
-  <a class="brand" href="./" aria-label="Different by DAUST, home"><img class="on-light" src="./brand/daust-wordmark.svg" width="110" height="20" alt=""><img class="on-dark" src="./brand/daust-wordmark-light.svg" width="110" height="20" alt=""><span>Different</span></a>
+  <a class="brand" href="./" aria-label="Different by DAUST, home"><img class="on-light" src="./brand/daust-wordmark.png" width="107" height="20" alt=""><img class="on-dark" src="./brand/daust-wordmark-light.png" width="107" height="20" alt=""><span>Different</span></a>
   <nav class="header__nav" aria-label="Primary">
     <a class="header__link" href="./features/">Features</a>
     <a class="header__link header__link--hide-sm" href="./cli-mcp/">CLI &amp; MCP</a>
@@ -114,17 +114,49 @@
   </nav>
 </header>
 <main>
-  <div class="hero">
-    <div class="hero__grid">
-      <div class="hero__copy">
-        <img class="hero__logo" src="./brand/daust-wordmark-light.svg" width="400" height="73" alt="DAUST">
-        <h1>Read and edit PDFs.</h1>
-        <p class="lede">Free and <a href="https://github.com/utachicodes/different">open source</a>, for macOS, Windows, Linux and the web. Mark up, fill forms, sign, edit pages and OCR scans. Also a CLI and an MCP server for agents.</p>
-        <div class="actions">
-          <a class="button primary" href="./features/">See the features</a>
-          <a class="button" href="https://github.com/utachicodes/different">Source on GitHub</a>
-        </div>
+  <div class="wrap">
+    <div class="hero">
+      <h1>Read and edit PDFs.</h1>
+      <p class="lede">Everything you need for PDFs in one free app, built by DAUST. It is <a href="https://github.com/utachicodes/different">open source</a> and runs on macOS, Windows, Linux and the web.</p>
+      <div class="actions">
+        <a class="button primary" href="#download">Get Different</a>
+        <a class="button" href="./features/">See all features</a>
       </div>
+      <img class="shot" src="./brand/app-document.webp" width="1770" height="1290" alt="A lab manual open in Different, with a highlighted sentence, a note, and the Highlight, Note, Draw, Edit, Add text and Sign tools above it.">
+    </div>
+    <section class="block">
+      <h2>Pick a tool and start</h2>
+      <div class="tools">
+      <a class="tool" href="./edit-pdf/"><span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 7V5h9v2M9.5 5v13M7.5 18h4M15 12v-1.5h5V12M17.5 10.5V18"/></svg></span>Edit text and images</a>
+      <a class="tool" href="./sign-pdf/"><span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 19h16M4 14c2-5 4-9 5.5-9S8 14 9.5 14s2-4 3.5-4 .5 4 2 4 2-1.5 5-1.5"/></svg></span>Fill and sign</a>
+      <a class="tool" href="./merge-pdf/"><span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h6v5H4zM14 4h6v5h-6zM9 15h6v5H9zM7 9v3h10V9M12 12v3"/></svg></span>Merge PDFs</a>
+      <a class="tool" href="./split-pdf/"><span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 5H5v14h5M14 5h5v14h-5M12 3v3M12 10v4M12 18v3"/></svg></span>Split a PDF</a>
+      <a class="tool" href="./compress-pdf/"><span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4l5 5M9 5v4H5M20 4l-5 5M15 5v4h4M4 20l5-5M9 19v-4H5M20 20l-5-5M15 19v-4h4"/></svg></span>Reduce file size</a>
+      <a class="tool" href="./redact-pdf/"><span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16M4 19h10M5 9h14v6H5z"/></svg></span>Redact for good</a>
+      <a class="tool" href="./pdf-to-word/"><span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h8l4 4v14H6zM9 12l1.5 5 1.5-4 1.5 4 1.5-5"/></svg></span>PDF to Word</a>
+      <a class="tool" href="./pdf-to-excel/"><span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v14H4zM4 10h16M4 14.5h16M10 5v14"/></svg></span>PDF to Excel</a>
+      <a class="tool" href="./ocr-pdf/"><span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8V4h4M16 4h4v4M20 16v4h-4M8 20H4v-4M8 9h8M8 12h8M8 15h5"/></svg></span>Recognise scans</a>
+      <a class="tool" href="./compare-pdf/"><span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h7v16H4zM13 4h7v16h-7zM6.5 9h2M6.5 13h2M15.5 9h2M15.5 13h2"/></svg></span>Compare versions</a>
+      <a class="tool" href="./check-redaction/"><span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l7 3v5c0 5-3 8-7 10-4-2-7-5-7-10V6zM9 12l2 2 4-4"/></svg></span>Check a redaction</a>
+      <a class="tool" href="./cli-mcp/"><span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v14H4zM7.5 9.5L10 12l-2.5 2.5M12 15h4"/></svg></span>Command line</a>
+      </div>
+    </section>
+    <section class="block split">
+      <div>
+        <h2>One home for every job</h2>
+        <p>Open a file or choose what you want to do. Different asks for the PDF, then takes you straight to the tool.</p>
+      </div>
+      <img class="shot" src="./brand/app-home.webp" width="1770" height="1290" loading="lazy" alt="Different's home screen: a navy card to open a PDF over tiles for Edit, Sign, Merge, Split and eight more tools.">
+    </section>
+    <section class="stay">
+      <div>
+        <h2>Your files stay with you</h2>
+        <p>Different works on your device. There is no account, no upload and no AI feature. The privacy page lists every connection it can make.</p>
+      </div>
+      <a class="button primary" href="./privacy/">Read the privacy page</a>
+    </section>
+    <section class="block" id="download">
+      <h2>Get Different</h2>
       <div class="install">
   <div class="tabs" role="tablist" aria-label="Platform">
     <button type="button" role="tab" id="tab-mac" aria-controls="panel-mac" aria-selected="true" data-os="mac"><svg class="mark" viewBox="0 0 24 24" aria-hidden="true"><path class="fill" d="M16.68 12.9c.02 2.3 2.02 3.06 2.04 3.07-.02.06-.32 1.1-1.05 2.17-.63.92-1.29 1.84-2.32 1.86-1.01.02-1.34-.6-2.5-.6-1.15 0-1.51.58-2.47.62-.99.04-1.74-.99-2.38-1.91-1.3-1.88-2.3-5.32-.96-7.65a3.7 3.7 0 0 1 3.15-1.91c.98-.02 1.91.66 2.5.66.6 0 1.72-.82 2.9-.7.49.02 1.88.2 2.77 1.5-.07.04-1.65.96-1.68 2.89ZM14.81 7.27c.53-.64.89-1.53.79-2.41-.76.03-1.68.51-2.23 1.15-.49.57-.92 1.47-.8 2.34.85.07 1.71-.43 2.24-1.08Z"/></svg><span>macOS</span></button>
@@ -163,30 +195,12 @@
   </div>
   <noscript><p class="fine">JavaScript is off. <a href="./index.md">Every download is listed here.</a></p></noscript>
       </div>
-    </div>
-  </div>
-  <div class="doc">
-    <section>
-      <h2>What you can do</h2>
-      <dl class="list">
-        <div><dt><a href="./edit-pdf/">Edit</a></dt><dd>Change the text, images and tables inside the PDF. Untouched text keeps its font and spacing.</dd></div>
-        <div><dt><a href="./redact-pdf/">Redact</a></dt><dd>Remove text, drawings and pixels from the file, then <a href="./check-redaction/">check that nothing is left</a>.</dd></div>
-        <div><dt><a href="./ocr-pdf/">Recognise scans</a></dt><dd>Make scanned pages searchable on your device.</dd></div>
-        <div><dt><a href="./sign-pdf/">Fill and sign</a></dt><dd>Type into forms, draw a signature, or sign with a certificate.</dd></div>
-        <div><dt>Arrange pages</dt><dd><a href="./merge-pdf/">Merge</a>, <a href="./split-pdf/">split</a>, reorder, rotate, crop and <a href="./compress-pdf/">compress</a>, or <a href="./compare-pdf/">compare two versions</a>.</dd></div>
-        <div><dt>Convert</dt><dd>Export to <a href="./pdf-to-word/">Word</a>, <a href="./pdf-to-excel/">Excel</a>, Markdown, plain text, JSON and images.</dd></div>
-        <div><dt><a href="./cli-mcp/">Automate</a></dt><dd>Run every tool as a command, or from a coding agent through the local MCP server.</dd></div>
-      </dl>
-    </section>
-    <section>
-      <h2>Your files stay with you</h2>
-      <p>Different works on your device. There is no account, no upload and no AI feature. The <a href="./privacy/">privacy page</a> lists every connection it can make, and the <a href="./security/">security page</a> says how it handles files.</p>
     </section>
   </div>
 </main>
 <footer class="site-footer">
   <div class="site-footer__in">
-    <a class="site-footer__logo" href="https://www.daust.org"><img src="./brand/daust-logo-light.svg" width="210" height="73" alt="DAUST, Dakar American University of Science and Technology"></a>
+    <a class="site-footer__logo" href="https://www.daust.org" aria-label="DAUST, Dakar American University of Science and Technology"><img class="on-light" src="./brand/daust-logo.png" width="190" height="69" alt=""><img class="on-dark" src="./brand/daust-logo-light.png" width="190" height="69" alt=""></a>
     <nav class="site-footer__links" aria-label="More about Different">
       <a href="./features/">Features</a>
       <a href="./edit-pdf/">Edit PDF</a>
