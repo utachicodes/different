@@ -1,17 +1,12 @@
 // Light/dark theme toggle for the site. The theme is stored in localStorage
-// ("different-theme") and defaults to the OS color scheme preference.
+// ("different-theme"); it is light until the visitor chooses dark.
 (function () {
   var KEY = 'different-theme';
   function stored() {
     try { return localStorage.getItem(KEY); } catch (e) { return null; }
   }
-  function osDark() {
-    return window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
-  }
   function current() {
-    var s = stored();
-    if (s === 'light' || s === 'dark') return s;
-    return osDark() ? 'dark' : 'light';
+    return stored() === 'dark' ? 'dark' : 'light';
   }
   function apply(theme) {
     document.documentElement.setAttribute('data-theme', theme);

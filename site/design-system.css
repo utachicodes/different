@@ -184,7 +184,11 @@
   --tone-red-fg: #a5281b;
 }
 
-:root { --fill: var(--daust-navy); }
+:root {
+  --fill: var(--daust-navy);
+  /* What the white cards sit on. */
+  --page: var(--bg-subtle);
+}
 
 html[data-theme="dark"] {
   --dt-row-line: #232c36;
@@ -229,6 +233,7 @@ html[data-theme="dark"] {
   --accent-hover: #b9d0ee;
   --accent-bg: #1b2f4a;
   --fill: #2a5c9e;
+  --page: #0d141d;
   --shadow-xs: 0 1px 2px rgba(0, 0, 0, .4);
   --shadow-xl: 0 18px 50px rgba(0, 0, 0, .45);
 }
