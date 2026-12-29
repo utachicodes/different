@@ -30,7 +30,7 @@ final class SmokeTests: XCTestCase {
         let any = app.descendants(matching: .any)
         XCTAssertTrue(any["page-0"].waitForExistence(timeout: 10))
         any["more"].firstMatch.tap()
-        let open = any["reduce-open"].firstMatch
+        let open = item(app, "reduce-open", "Reduce file size…")
         XCTAssertTrue(open.waitForExistence(timeout: 5), "Reduce file size… isn't in the menu")
         open.tap()
         // The three levels and Target size, all of them reachable without scrolling (the segmented
@@ -142,7 +142,9 @@ final class SmokeTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(mf.height, 19, "question label height clipped: \(mf)")
         XCTAssertGreaterThanOrEqual(mf.height, sf.height, "question label (\(mf.height)) squeezed shorter than footnote subtitle (\(sf.height))")
         XCTAssertGreaterThanOrEqual(mf.minY, df.minY, "question label clipped above dialog")
-        XCTAssertLessThanOrEqual(mf.maxY, af.minY + 1, "question label clipped into answer field (\(mf) vs \(af))")
+        // (iOS 27 counts 16 points around text that can be selected into its frame.)
+        let around: CGFloat = ProcessInfo.processInfo.operatingSystemVersion.majorVersion < 27 ? 0 : 16
+        XCTAssertLessThanOrEqual(mf.maxY - around, af.minY + 1, "question label clipped into answer field (\(mf) vs \(af))")
         XCTAssertLessThanOrEqual(mf.maxY, df.maxY, "question label clipped below dialog")
 
         let cancel = any["script-cancel"].firstMatch
@@ -245,10 +247,12 @@ final class SmokeTests: XCTestCase {
         XCTAssertTrue(any["page-0"].waitForExistence(timeout: 10))
 
         let more = any["more"].firstMatch
-        let fitWidth = any["fit-width"].firstMatch
-        let fitPage = any["fit-page"].firstMatch
-        let widthCell = app.cells.containing(.any, identifier: "fit-width").firstMatch
-        let pageCell = app.cells.containing(.any, identifier: "fit-page").firstMatch
+        let fitWidth = item(app, "fit-width", "Fit width")
+        let fitPage = item(app, "fit-page", "Fit page")
+        // (iOS 26 has a cell around each, its pill drawn in it; from iOS 27 the button is the cell.)
+        let cells = ProcessInfo.processInfo.operatingSystemVersion.majorVersion < 27
+        let widthCell = cells ? app.cells.containing(.any, identifier: "fit-width").firstMatch : fitWidth
+        let pageCell = cells ? app.cells.containing(.any, identifier: "fit-page").firstMatch : fitPage
 
         func openMore() {
             XCTAssertTrue(more.waitForExistence(timeout: 5), "⋯ button missing")
@@ -266,6 +270,7 @@ final class SmokeTests: XCTestCase {
             XCTAssertGreaterThanOrEqual(sf.width, 90, "\(context): fit cell unexpectedly narrow (\(sf))")
             XCTAssertTrue(selected.isSelected, "\(context): active fit cell not selected")
             XCTAssertFalse(unselected.isSelected, "\(context): inactive fit cell still selected")
+            guard cells else { return }
             let pill = selected.children(matching: .other).firstMatch
             XCTAssertTrue(pill.waitForExistence(timeout: 2), "\(context): selected pill backdrop missing")
             let pf = pill.frame
@@ -298,6 +303,12 @@ final class SmokeTests: XCTestCase {
         // Switch back to Fit width (restoring default) and verify full-cell pill.
         tapAndReopen(fitWidth, context: "restore Fit width")
         assertPill(selected: widthCell, unselected: pageCell, context: "after restoring Fit width")
+    }
+
+    /// An item of the ⋯ menu's rows of buttons: iOS 27 drops their identifiers, so by its name there.
+    @MainActor
+    private func item(_ app: XCUIApplication, _ id: String, _ name: String) -> XCUIElement {
+        app.descendants(matching: .any).matching(NSPredicate(format: "identifier == %@ OR (elementType == %d AND label == %@)", id, XCUIElement.ElementType.button.rawValue, name)).firstMatch
     }
 
     /// The file-changed question's answers, in its order (its buttons carry no identifiers).
