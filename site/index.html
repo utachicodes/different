@@ -119,10 +119,30 @@
       <h1>Read and edit PDFs.</h1>
       <p class="lede">Everything you need for PDFs in one free app, built by DAUST. It is <a href="https://github.com/utachicodes/different">open source</a> and runs on macOS, Windows, Linux and the web.</p>
       <div class="actions">
-        <a class="button primary" href="#download">Get Different</a>
+        <a class="button primary" href="#download">Be Different</a>
         <a class="button" href="./features/">See all features</a>
       </div>
-      <img class="shot" src="./brand/app-document.webp" width="1770" height="1290" alt="A lab manual open in Different, with a highlighted sentence, a note, and the Highlight, Note, Draw, Edit, Add text and Sign tools above it.">
+      <div class="demo" id="demo">
+        <div class="demo__bar" role="toolbar" aria-label="Try the tools">
+          <button type="button" data-tool="highlight" data-hint="Drag across words to highlight them." aria-pressed="true"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h16M7 16l-1-4 9-8 4 4-8 9z"/></svg><span>Highlight</span></button><button type="button" data-tool="edit" data-hint="Click any text and type." aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 7V5h9v2M9.5 5v13M7.5 18h4M15 12v-1.5h5V12M17.5 10.5V18"/></svg><span>Edit</span></button><button type="button" data-tool="draw" data-hint="Draw anywhere on the page." aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20l1-5L16 4l4 4L9 19zM14 6l4 4"/></svg><span>Draw</span></button><button type="button" data-tool="note" data-hint="Click where the note goes, then write it." aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v11h-6l-3 3-2-3H4z"/></svg><span>Note</span></button><button type="button" data-tool="sign" data-hint="Write your name in the signature box." aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 19h16M4 14c2-5 4-9 5.5-9S8 14 9.5 14s2-4 3.5-4-.5 4 2 4 2-1.5 5-1.5"/></svg><span>Sign</span></button><button type="button" data-tool="redact" data-hint="Drag across words to remove them for good." aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16M4 19h10M5 9h14v6H5z"/></svg><span>Redact</span></button>
+          <button type="button" class="demo__undo" id="demo-undo" disabled aria-label="Undo"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 7L4 12l5 5M4 12h10a5 5 0 0 1 0 10h-2"/></svg></button>
+        </div>
+        <p class="demo__hint"><span id="demo-hint" role="status">Drag across words to highlight them.</span> <button type="button" id="demo-show">Show me</button></p>
+        <div class="demo__desk">
+          <article class="demo__page" id="demo-page" data-tool="highlight">
+            <header><img src="./brand/daust-wordmark.png" width="129" height="24" alt="DAUST"><span>Sample document</span></header>
+            <h2 data-text>Lab 3: RC filters</h2>
+            <p class="demo__lead" data-text>Work in pairs. Hand in one report per pair.</p>
+            <h3 data-text>Cutoff frequency</h3>
+            <p data-text data-example>The cutoff frequency is the point where the output falls to 70.7% of the input. For a first-order RC filter it depends only on the two components.</p>
+            <h3 data-text>Contact</h3>
+            <p data-text data-secret>Ask for the lab key at extension 4417 before Friday.</p>
+            <div class="demo__sign" id="demo-sign"><span>Sign here</span></div>
+            <svg class="demo__ink" id="demo-ink" aria-hidden="true"></svg>
+          </article>
+        </div>
+      </div>
+      <p class="demo__foot">This is a small demo of the app’s own tools. What you do here stays in this page.</p>
     </div>
     <section class="block">
       <h2>Pick a tool and start</h2>
@@ -148,6 +168,37 @@
       </div>
       <img class="shot" src="./brand/app-home.webp" width="1770" height="1290" loading="lazy" alt="Different's home screen: a navy card to open a PDF over tiles for Edit, Sign, Merge, Split and eight more tools.">
     </section>
+    <section class="block phones" id="phones" aria-roledescription="carousel" aria-label="Different on a phone">
+      <div class="phones__copy">
+        <h2>The same tools in your pocket</h2>
+        <p class="phones__soon">The iPhone and Android apps are on their way. This is how the iPhone app looks today.</p>
+        <ol class="phones__steps">
+          <li><button type="button" data-slide="0" aria-current="true"><b>Home</b><span>Open a PDF, or start from the tool you need.</span></button></li>
+          <li><button type="button" data-slide="1"><b>Read</b><span>Pages fill the screen, with the tools one tap away.</span></button></li>
+          <li><button type="button" data-slide="2"><b>Highlight</b><span>Drag a finger across the words.</span></button></li>
+          <li><button type="button" data-slide="3"><b>Draw</b><span>A pen, shapes and arrows, with a finger or a stylus.</span></button></li>
+          <li><button type="button" data-slide="4"><b>Sign</b><span>Draw your signature once and place it anywhere.</span></button></li>
+          <li><button type="button" data-slide="5"><b>Reduce file size</b><span>See the new size before you save.</span></button></li>
+          <li><button type="button" data-slide="6"><b>Dark</b><span>For reading at night, when you choose it.</span></button></li>
+        </ol>
+      </div>
+      <div class="phones__stage">
+        <button type="button" class="phones__go" id="phone-prev" aria-label="Previous screen"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button>
+        <div class="phone">
+          <div class="phone__track" id="phone-track" tabindex="0" aria-label="Phone screens">
+            <img src="./brand/phone/home.webp" width="603" height="1311" alt="Home on a phone: Open a PDF, or start from the tool you need." draggable="false">
+            <img src="./brand/phone/read.webp" width="603" height="1311" alt="Read on a phone: Pages fill the screen, with the tools one tap away." loading="lazy" draggable="false">
+            <img src="./brand/phone/highlight.webp" width="603" height="1311" alt="Highlight on a phone: Drag a finger across the words." loading="lazy" draggable="false">
+            <img src="./brand/phone/draw.webp" width="603" height="1311" alt="Draw on a phone: A pen, shapes and arrows, with a finger or a stylus." loading="lazy" draggable="false">
+            <img src="./brand/phone/sign.webp" width="603" height="1311" alt="Sign on a phone: Draw your signature once and place it anywhere." loading="lazy" draggable="false">
+            <img src="./brand/phone/reduce.webp" width="603" height="1311" alt="Reduce file size on a phone: See the new size before you save." loading="lazy" draggable="false">
+            <img src="./brand/phone/dark.webp" width="603" height="1311" alt="Dark on a phone: For reading at night, when you choose it." loading="lazy" draggable="false">
+          </div>
+        </div>
+        <button type="button" class="phones__go" id="phone-next" aria-label="Next screen"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg></button>
+        <button type="button" class="phones__play" id="phone-play" aria-pressed="true">Pause</button>
+      </div>
+    </section>
     <section class="stay">
       <div>
         <h2>Your files stay with you</h2>
@@ -156,7 +207,7 @@
       <a class="button primary" href="./privacy/">Read the privacy page</a>
     </section>
     <section class="block" id="download">
-      <h2>Get Different</h2>
+      <h2>Be Different</h2>
       <div class="install">
   <div class="tabs" role="tablist" aria-label="Platform">
     <button type="button" role="tab" id="tab-mac" aria-controls="panel-mac" aria-selected="true" data-os="mac"><svg class="mark" viewBox="0 0 24 24" aria-hidden="true"><path class="fill" d="M16.68 12.9c.02 2.3 2.02 3.06 2.04 3.07-.02.06-.32 1.1-1.05 2.17-.63.92-1.29 1.84-2.32 1.86-1.01.02-1.34-.6-2.5-.6-1.15 0-1.51.58-2.47.62-.99.04-1.74-.99-2.38-1.91-1.3-1.88-2.3-5.32-.96-7.65a3.7 3.7 0 0 1 3.15-1.91c.98-.02 1.91.66 2.5.66.6 0 1.72-.82 2.9-.7.49.02 1.88.2 2.77 1.5-.07.04-1.65.96-1.68 2.89ZM14.81 7.27c.53-.64.89-1.53.79-2.41-.76.03-1.68.51-2.23 1.15-.49.57-.92 1.47-.8 2.34.85.07 1.71-.43 2.24-1.08Z"/></svg><span>macOS</span></button>
@@ -220,5 +271,6 @@
   </div>
 </footer>
 <script src="./boot.js"></script>
+<script src="./demo.js"></script>
 </body>
 </html>
