@@ -828,6 +828,20 @@ fn standard_variant(base: StandardFont, bold: bool, italic: bool) -> StandardFon
     }
 }
 
+/// The family a sampled font is of: it neither bold nor italic, as the font menus list it.
+pub fn plain_family(font: Option<FontSpec>) -> Option<FontSpec> {
+    normalize_text_box_font(font.map(|f| styled_variant(&f, false, false)))
+}
+
+/// Family `font`'s bold or italic face; itself where it has none.
+pub(crate) fn styled_variant(font: &FontSpec, bold: bool, italic: bool) -> FontSpec {
+    match font {
+        FontSpec::Standard(f) => FontSpec::Standard(standard_variant(*f, bold, italic)),
+        FontSpec::System(name) => installed_styled_family(name, bold, italic).unwrap_or_else(|| font.clone()),
+        FontSpec::Embedded { .. } => font.clone(),
+    }
+}
+
 fn installed_styled_family(name: &str, bold: bool, italic: bool) -> Option<FontSpec> {
     let trimmed = name.trim();
     let canonical = reader_core::fonts::canonical_family(trimmed).or_else(|| {

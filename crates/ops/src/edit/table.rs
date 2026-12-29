@@ -3135,7 +3135,7 @@ fn std_font_of(run: &Run, trace: &RunTrace) -> Option<StandardFont> {
 // ---- verify ----
 
 fn verify_edit(before: &EditDoc, after: &EditDoc, page: usize, area: [f64; 4]) -> Result<()> {
-    match super::verify::changed_outside(before, after, page, area)? {
+    match super::verify::changed_outside(before, after, page, &[area])? {
         Some(px) if px > 0 => Err(invalid("This edit would change content outside the table, so it wasn't applied.")),
         _ => Ok(()),
     }

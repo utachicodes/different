@@ -2344,7 +2344,7 @@ const BASE: &str = "RdrTBase";
 
 mod block;
 mod editing;
-pub use block::{block_text, close_up, delete_text, edit_block, move_text, reflow_text};
+pub use block::{Restyle, apart, block_text, close_up, delete_text, edit_block, move_text, reflow_text, restyle};
 pub(crate) use block::{delete_for_lift, isolate_for_lift};
 pub use editing::Editing;
 
@@ -2699,33 +2699,80 @@ fn check_with(before: &EditDoc, after: &EditDoc, page: usize, index: usize, text
         if got != want {
             return Err(undone(format!("it would read “{}”, not “{}”", got.join("\n"), want.join("\n"))));
         }
-        // Each glyph the edit put there (not the run's own it kept) drawn by its font.
-        let kept: HashSet<(&[u8], &[u8])> = old.pieces.iter().filter_map(|p| if let Kind::Code(b) = &p.kind { Some((old.piece_font(p), b.as_slice())) } else { None }).collect();
-        for s in new {
-            for p in &s.pieces {
-                let Kind::Code(b) = &p.kind else { continue };
-                let pf = s.piece_font(p);
-                let f = &fb[pf];
-                let code = b.iter().fold(0u32, |a, &x| a << 8 | x as u32);
-                if !kept.contains(&(pf, b.as_slice())) && !f.draws(code, p.ch.chars().next().unwrap_or(' ')) {
-                    return Err(undone(format!("“{}” would be drawn as nothing", p.ch)));
-                }
-            }
+        if let Some(ch) = undrawn(old, new, &fb) {
+            return Err(undone(format!("“{ch}” would be drawn as nothing")));
         }
     }
     if super::verify::structure(&wa.ops) != super::verify::structure(&wb.ops) {
         return Err(undone("the page's marked content (what its tags point at) would change".into()));
     }
-    // Drawn the same outside the line, as it was and as it is (a glyph's ink past its box: a
-    // quarter of the line's height up and down, half of it each side; on quarter-turned pages a
-    // short run's `r[3] - r[1]` is its advance, so keep at least its font size).
+    // Drawn the same outside the line, as it was and as it is.
+    if let Some(px) = super::verify::changed_outside(before, after, page, &[ink_area(old, new)])?
+        && px > 0
+    {
+        return Err(undone(format!("it would change the page outside the line ({px} pixels)")));
+    }
+    Ok(())
+}
+
+/// The first glyph an edit put in runs `new` (not one `old` had, kept) that its font doesn't draw.
+fn undrawn(old: &Show, new: &[Show], faces: &HashMap<Vec<u8>, Face>) -> Option<String> {
+    let kept: HashSet<(&[u8], &[u8])> = old.pieces.iter().filter_map(|p| if let Kind::Code(b) = &p.kind { Some((old.piece_font(p), b.as_slice())) } else { None }).collect();
+    for s in new {
+        for p in &s.pieces {
+            let Kind::Code(b) = &p.kind else { continue };
+            let pf = s.piece_font(p);
+            let code = b.iter().fold(0u32, |a, &x| a << 8 | x as u32);
+            if !kept.contains(&(pf, b.as_slice())) && !faces[pf].draws(code, p.ch.chars().next().unwrap_or(' ')) {
+                return Some(p.ch.to_string());
+            }
+        }
+    }
+    None
+}
+
+/// Where run `old`, now `new`, may draw: a glyph's ink past its box, a quarter of the line's height
+/// up and down, half of it each side. (On quarter-turned pages a short run's `r[3] - r[1]` is its
+/// advance, so at least its font size.)
+fn ink_area(old: &Show, new: &[Show]) -> [f64; 4] {
     let mut r = old.rect;
     for s in new {
         r = [r[0].min(s.rect[0]), r[1].min(s.rect[1]), r[2].max(s.rect[2]), r[3].max(s.rect[3])];
     }
     let h = (r[3] - r[1]).max(new.iter().map(|s| s.page_size).fold(old.page_size, f64::max));
-    let area = [r[0] - h / 2.0, r[1] - h / 4.0, r[2] + h / 2.0, r[3] + h / 4.0];
-    if let Some(px) = super::verify::changed_outside(before, after, page, area)?
+    [r[0] - h / 2.0, r[1] - h / 4.0, r[2] + h / 2.0, r[3] + h / 4.0]
+}
+
+/// [`check_with`] for several runs changed or moved at once, their text as it was (`touched`: a run,
+/// and whether what it reads can be checked): one look at the page for all of them, as a line may
+/// be in a hundred pieces.
+fn check_runs(before: &EditDoc, after: &EditDoc, page: usize, touched: &[(usize, bool)]) -> Result<()> {
+    let undone = |why: String| Error::new(ErrorKind::Unsupported, format!("the edit was undone: {why}"));
+    let (ca, cb) = (FontCache::new(), FontCache::new());
+    let (mut fa, mut fb) = (HashMap::new(), HashMap::new());
+    let wa = walk_runs(before, page, &ca, &mut fa)?;
+    let wb = walk_runs(after, page, &cb, &mut fb)?;
+    if wa.shows.len() != wb.shows.len() {
+        return Err(undone("runs of text went missing".into()));
+    }
+    let unread: HashSet<usize> = touched.iter().filter(|t| !t.1).map(|t| t.0).collect();
+    let read = |s: &Show| spaced(&apart(&s.pieces.iter().map(|p| p.ch.as_str()).collect::<String>()));
+    for (i, (a, b)) in wa.shows.iter().zip(&wb.shows).enumerate().filter(|(i, _)| !unread.contains(i)) {
+        let (want, got) = (read(a), read(b));
+        if got != want {
+            return Err(undone(format!("it would read “{got}”, not “{want}”")));
+        }
+        if touched.iter().any(|t| t.0 == i)
+            && let Some(ch) = undrawn(a, std::slice::from_ref(b), &fb)
+        {
+            return Err(undone(format!("“{ch}” would be drawn as nothing")));
+        }
+    }
+    if super::verify::structure(&wa.ops) != super::verify::structure(&wb.ops) {
+        return Err(undone("the page's marked content (what its tags point at) would change".into()));
+    }
+    let areas: Vec<_> = touched.iter().map(|&(i, _)| ink_area(&wa.shows[i], std::slice::from_ref(&wb.shows[i]))).collect();
+    if let Some(px) = super::verify::changed_outside(before, after, page, &areas)?
         && px > 0
     {
         return Err(undone(format!("it would change the page outside the line ({px} pixels)")));

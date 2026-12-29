@@ -37,10 +37,10 @@ pub(crate) fn structure(ops: &[Operation]) -> Structure {
     s
 }
 
-/// How many pixels of page `page` differ between two states of a document outside `area` (page
+/// How many pixels of page `page` differ between two states of a document outside `areas` (page
 /// space from the displayed top-left: x0, y0, x1, y1), drawn at 72 dpi as the reader draws it.
 /// None when the page doesn't render before the edit (nothing to compare with).
-pub(crate) fn changed_outside(before: &EditDoc, after: &EditDoc, page: usize, area: [f64; 4]) -> Result<Option<usize>> {
+pub(crate) fn changed_outside(before: &EditDoc, after: &EditDoc, page: usize, areas: &[[f64; 4]]) -> Result<Option<usize>> {
     let base = Document::from_engine(after.source(0).pdf.clone())?;
     let draw = |d: &EditDoc| -> Result<reader_core::Bitmap> {
         // (Its changes so far, whether an operation's recorded yet or not: one checking itself
@@ -54,12 +54,12 @@ pub(crate) fn changed_outside(before: &EditDoc, after: &EditDoc, page: usize, ar
         return Ok(Some((a.width * a.height) as usize));
     }
     let (w, h) = (a.width as usize, a.height as usize);
-    let inside = within(&a, area);
+    let inside: Vec<_> = areas.iter().map(|&r| within(&a, r)).collect();
     let mut n = 0;
     for y in 0..h {
         for x in 0..w {
             let i = (y * w + x) * 4;
-            if a.data[i..i + 4] != b.data[i..i + 4] && !inside(x, y) {
+            if a.data[i..i + 4] != b.data[i..i + 4] && !inside.iter().any(|f| f(x, y)) {
                 n += 1;
             }
         }

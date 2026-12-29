@@ -531,6 +531,7 @@ fn reason(e: &reader_core::Error, op: Option<&Op>, pages: usize) -> String {
             | Op::MoveText { page, .. }
             | Op::DeleteText { page, .. }
             | Op::ReflowText { page, .. }
+            | Op::StyleText { page, .. }
             | Op::EditCell { page, .. }
             | Op::EditTable { page, .. }
             | Op::Draw { page, .. }
@@ -560,6 +561,7 @@ fn reason(e: &reader_core::Error, op: Option<&Op>, pages: usize) -> String {
                 | Op::MoveText { .. }
                 | Op::DeleteText { .. }
                 | Op::ReflowText { .. }
+                | Op::StyleText { .. }
                 | Op::EditCell { .. }
                 | Op::EditTable { .. }
                 | Op::SetFields { .. },

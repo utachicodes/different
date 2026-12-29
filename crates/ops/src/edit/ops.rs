@@ -191,6 +191,17 @@ pub enum Op {
         #[serde(default)]
         grow: super::text::Grow,
     },
+    /// Change the font, size, colour, bold or italic of a run or paragraph of page `page`, or of
+    /// the characters `range` of a paragraph (see [`super::text::restyle`]).
+    StyleText {
+        page: usize,
+        target: super::text::TextTarget,
+        #[serde(default)]
+        range: Option<[usize; 2]>,
+        style: super::text::Restyle,
+        #[serde(default)]
+        grow: super::text::Grow,
+    },
     /// Replace or clear the text of cell `(row, col)` in `table` on page `page` (see
     /// [`super::table::edit_cell`]).
     EditCell {
@@ -402,6 +413,7 @@ impl Op {
                 | Op::MoveText { .. }
                 | Op::DeleteText { .. }
                 | Op::ReflowText { .. }
+                | Op::StyleText { .. }
                 | Op::EditCell { .. }
                 | Op::EditTable { .. }
         ) {
@@ -513,6 +525,8 @@ impl Op {
             Op::MoveText { page, target, delta } => super::text::move_text(d, *page, target, *delta)
                 .map(|(rect, lines)| OpResult::Placed { rect, lines, setting: Default::default() }),
             Op::DeleteText { page, target } => super::text::delete_text(d, *page, target).map(OpResult::Text),
+            Op::StyleText { page, target, range, style, grow } => super::text::restyle(d, *page, target, *range, style, *grow)
+                .map(|(rect, lines, setting)| OpResult::Placed { rect, lines, setting }),
             Op::ReflowText { page, lines, x, grow } => super::text::reflow_text(d, *page, lines, *x, *grow)
                 .map(|(rect, lines, setting)| OpResult::Placed { rect, lines, setting }),
             Op::EditCell { page, table, row, col, text } => super::table::edit_cell(d, *page, table, *row, *col, text)

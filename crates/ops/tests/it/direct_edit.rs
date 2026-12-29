@@ -5,7 +5,7 @@
 use reader_core::{Bitmap, CancelToken, Document, RenderRequest};
 use reader_ops::Bytes;
 use reader_ops::edit::picture::ImageData;
-use reader_ops::edit::text::{Editing, Grow, Search, TextTarget};
+use reader_ops::edit::text::{Editing, Grow, Restyle, Search, TextTarget};
 use reader_ops::edit::{
     EditDoc, FontSpec, LiftTarget, Op, OpResult, SaveMode, SaveOptions, Source, StandardFont, TextBox, add_text, lift,
     measure_text, new_blank, page_images, text,
@@ -631,4 +631,95 @@ fn moving_text_in_a_tight_clip_refuses_cleanly() {
     assert!(near(after[0].rect, before[0].rect, 0.05), "refused move changed the text");
     let err = text::move_text(&mut d, 0, &TextTarget::Run(0), [0.0, 2.0]).unwrap_err().to_string();
     assert!(err.contains("clipped"), "{err}");
+}
+
+#[test]
+fn a_paragraph_takes_a_new_size_font_and_colour_and_part_of_it_bold() {
+    let words = ["The", "output", "falls", "to", "half", "of", "the", "input", "at", "this", "point", "and", "keeps", "falling", "after", "it,", "so", "measure", "both", "before", "you", "write", "anything", "down", "today"];
+    let (bytes, said) = paragraph_doc(&words, 150.0);
+    let mut d = open(&bytes);
+    let at = |d: &EditDoc| -> Vec<[f64; 4]> {
+        let mut lines: Vec<[f64; 4]> = Vec::new();
+        for r in text::runs(d, 0).unwrap() {
+            match lines.last_mut() {
+                Some(l) if (l[3] - r.rect[3]).abs() < 3.0 => *l = [l[0].min(r.rect[0]), l[1].min(r.rect[1]), l[2].max(r.rect[2]), l[3].max(r.rect[3])],
+                _ => lines.push(r.rect),
+            }
+        }
+        lines
+    };
+    let reads = |d: &EditDoc| words_of(d).join(" ");
+    let style = |d: &mut EditDoc, range, style: Restyle| -> Vec<[f64; 4]> {
+        let target = TextTarget::Block(at(d));
+        match d.apply(Op::StyleText { page: 0, target, range, style, grow: Grow::Push }).unwrap() {
+            OpResult::Placed { lines, .. } => lines,
+            _ => panic!("expected Placed"),
+        }
+    };
+    let was = at(&d);
+
+    // Larger: more lines, further apart, no wider than it was, and not climbing the page.
+    let larger = style(&mut d, None, Restyle { size: Some(18.0), ..Default::default() });
+    let runs = text::runs(&d, 0).unwrap();
+    assert!(runs.iter().all(|r| (r.size - 18.0).abs() < 0.05), "{runs:?}");
+    assert!(larger.len() > was.len());
+    let right = |l: &[[f64; 4]]| l.iter().map(|r| r[2]).fold(0.0, f64::max);
+    assert!(right(&larger) <= right(&was) + 2.0, "{larger:?} in {was:?}");
+    assert!((larger[1][3] - larger[0][3] - 21.0).abs() < 0.1, "14 pt apart at 12 pt is 21 at 18: {larger:?}");
+    assert!((larger[0][1] - was[0][1]).abs() < 3.0, "{larger:?} from {was:?}");
+    assert_eq!(reads(&d), said);
+    d.undo().unwrap();
+    assert_eq!(at(&d).len(), was.len());
+
+    // Part of it bold and red, the rest as it was.
+    let (from, to) = (said.find("half").unwrap(), said.find(" at this").unwrap());
+    style(&mut d, Some([from, to]), Restyle { bold: Some(true), color: Some([0.8, 0.1, 0.1]), ..Default::default() });
+    let runs = text::runs(&d, 0).unwrap();
+    let bold: Vec<&str> = runs.iter().filter(|r| r.font == "Helvetica-Bold").flat_map(|r| r.text.split_whitespace()).collect();
+    assert_eq!(bold.join(" "), "half of the input");
+    assert!(runs.iter().any(|r| r.font == "Helvetica"));
+    assert_eq!(reads(&d), said);
+
+    // Another family keeps those words bold, and can be made plain again.
+    style(&mut d, None, Restyle { font: Some(FontSpec::Standard(StandardFont::TimesRoman)), ..Default::default() });
+    let fonts: Vec<String> = text::runs(&d, 0).unwrap().into_iter().map(|r| r.font).collect();
+    assert!(fonts.iter().any(|f| f == "Times-Bold") && fonts.iter().any(|f| f == "Times-Roman") && fonts.iter().all(|f| f.starts_with("Times")), "{fonts:?}");
+    style(&mut d, None, Restyle { bold: Some(false), italic: Some(true), ..Default::default() });
+    assert!(text::runs(&d, 0).unwrap().iter().all(|r| r.font == "Times-Italic"));
+    assert_eq!(reads(&d), said);
+
+    // Smaller, saved and opened again: still one paragraph that can be typed in.
+    let small = style(&mut d, None, Restyle { size: Some(9.0), ..Default::default() });
+    assert!(small.len() < was.len());
+    for mode in [SaveMode::Incremental, SaveMode::Rewrite] {
+        let again = open(&save(&d, mode).0);
+        assert_eq!(reads(&again), said);
+        let told = text::page_blocks(&again, 0, vec![(at(&again), None)], &[]).unwrap();
+        assert_eq!(told[0].why, None);
+    }
+
+    // A line by itself, and a size no text has.
+    let mut d = open(&text_doc("BT /F1 12 Tf 20 150 Td (A heading) Tj ET"));
+    d.apply(Op::StyleText { page: 0, target: TextTarget::Run(0), range: None, style: Restyle { bold: Some(true), size: Some(20.0), ..Default::default() }, grow: Grow::Push }).unwrap();
+    let r = &text::runs(&d, 0).unwrap()[0];
+    assert_eq!((r.font.as_str(), r.size.round(), r.text.as_str()), ("Helvetica-Bold", 20.0, "A heading"));
+    assert!(d.apply(Op::StyleText { page: 0, target: TextTarget::Run(0), range: None, style: Restyle { size: Some(0.0), ..Default::default() }, grow: Grow::Push }).is_err());
+
+    // A line in pieces: what follows the piece changed goes along, and a column beside it stays.
+    let mut d = open(&text_doc("BT /F1 12 Tf 20 150 Td (Chapter) Tj 46 0 Td (One) Tj ET BT /F1 12 Tf 200 150 Td (Page) Tj ET"));
+    let was = text::runs(&d, 0).unwrap();
+    d.apply(Op::StyleText { page: 0, target: TextTarget::Run(0), range: None, style: Restyle { size: Some(18.0), ..Default::default() }, grow: Grow::Push }).unwrap();
+    let now = text::runs(&d, 0).unwrap();
+    let gap = |r: &[text::Run]| r[1].rect[0] - r[0].rect[2];
+    assert!((gap(&now) - gap(&was)).abs() < 0.1 && now[1].rect[0] > was[1].rect[0] + 15.0, "{now:?}");
+    assert!(near(now[2].rect, was[2].rect, 0.01));
+
+    // Joined letters the new font hasn't are set in it one by one.
+    let bytes = text_doc("BT /F1 12 Tf 20 150 Td (Modi\\336ers) Tj ET");
+    let at = bytes.windows(26).position(|w| w == b"/Encoding /WinAnsiEncoding").unwrap();
+    let mut d = open(&[&bytes[..at], b"/Encoding/MacRomanEncoding", &bytes[at + 26..]].concat());
+    assert_eq!(text::runs(&d, 0).unwrap()[0].text, "Modiﬁers");
+    d.apply(Op::StyleText { page: 0, target: TextTarget::Run(0), range: None, style: Restyle { bold: Some(true), ..Default::default() }, grow: Grow::Push }).unwrap();
+    let r = &text::runs(&d, 0).unwrap()[0];
+    assert_eq!((r.font.as_str(), r.text.as_str()), ("Helvetica-Bold", "Modifiers"));
 }

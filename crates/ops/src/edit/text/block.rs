@@ -19,6 +19,9 @@ use super::*;
 use std::collections::BTreeMap;
 use std::ops::Range;
 
+mod restyle;
+pub use restyle::{Restyle, apart, restyle};
+
 /// A soft hyphen: where a word broken at a line's end was joined again (drawn as a hyphen where a
 /// line breaks there, else not at all).
 const SOFT: char = '\u{AD}';
@@ -150,6 +153,8 @@ pub(super) struct Prep {
     at_char: Vec<Placed>,
     /// How much smaller than it was its text is set ([`Grow::Fit`]): 1, as it was.
     fit: f64,
+    /// Its type before it was changed ([`restyle()`]), where it is being.
+    was: Option<Box<restyle::Was>>,
     /// Every line set anew, none kept as it was ([`warmed_up`]).
     anew: bool,
     /// The width a reflow sets the block in (page x from its left edge to its right), where it is
@@ -542,7 +547,7 @@ impl Prep {
             })
             .collect();
         let align = b.align.unwrap_or(Align::Left);
-        let mut p = Prep { shows, style_of, old, align, leading: b.leading, styles, pool, at_old, old_text, starts, by_old, kerns, gaps, scales, room: f64::NAN, column: [0.0; 2], bottom: 0.0, height: 0.0, reach: [0.0; 2], top: 0.0, under: Vec::new(), push: None, annots: Vec::new(), to_user: Affine::IDENTITY, inside: Vec::new(), at_char, fit: 1.0, anew: false, width_override: None, page_width: 0.0 };
+        let mut p = Prep { shows, style_of, old, align, leading: b.leading, styles, pool, at_old, old_text, starts, by_old, kerns, gaps, scales, room: f64::NAN, column: [0.0; 2], bottom: 0.0, height: 0.0, reach: [0.0; 2], top: 0.0, under: Vec::new(), push: None, annots: Vec::new(), to_user: Affine::IDENTITY, inside: Vec::new(), at_char, fit: 1.0, was: None, anew: false, width_override: None, page_width: 0.0 };
         // The column: from its lines' left to where they end; the runs below it there.
         let tol = (0.12 * em).max(1.0);
         p.column = [p.old.iter().map(|l| l.left).fold(f64::MAX, f64::min) - tol, p.edge() + tol];
@@ -905,6 +910,9 @@ impl Prep {
     /// style of the character before what the edit put in (after it, at the start); where it'd take
     /// more than [`kept`] looks at to tell, kept from its start and its end.
     fn styles_of(&self, text: &str) -> Vec<usize> {
+        if let Some(w) = self.was.as_ref().filter(|w| w.text == text) {
+            return w.by.clone();
+        }
         let old = &self.old_text;
         // (What the edit kept by a shortest edit script: text kept between two changes, a session's
         // edits in two places, keeps its style too.)
@@ -1102,7 +1110,14 @@ fn lay(p: &Prep, d: &EditDoc, faces: &[Face], sources: &mut [Sources], text: &st
             },
             _ => 0.0,
         };
-        let space_style = if spaces > 0 { by[space_at] } else { last_style };
+        // (A symbol font may have no space: one beside its glyphs is the text's around it, or it
+        // wouldn't read as one.)
+        let space_style = if spaces > 0 {
+            let after = by.get(at).copied().unwrap_or(last_style);
+            [by[space_at], last_style, after, 0].into_iter().find(|&st| space_codes[st].is_some()).unwrap_or(by[space_at])
+        } else {
+            last_style
+        };
         let bytes = (from..space_at).filter(|&i| text.is_char_boundary(i) && !text[i..].starts_with(SOFT)).collect();
         let soft = soft.then(|| space_at - SOFT.len_utf8());
         segs.push(Seg { glyphs, width, count, hyphen, spaces, space_style, space_at, hard_break, end: at, bytes, soft, text: drawn, hang });
@@ -1310,9 +1325,16 @@ fn lay(p: &Prep, d: &EditDoc, faces: &[Face], sources: &mut [Sources], text: &st
             grow(p.shows[ri].rect);
         }
     }
+    // (Its size changed: its lines as far apart for it as they were.)
+    let resized = p.was.as_ref().filter(|w| (w.ratio - 1.0).abs() > 1e-6);
+    let baseline_at = |k: usize| match resized {
+        Some(w) => w.first + k as f64 * p.leading,
+        None if k < n => old[k].baseline,
+        None => old[n - 1].baseline + (k + 1 - n) as f64 * p.leading,
+    };
     let mut lines = Vec::new();
     for (k, (r, x, space, tc, tw)) in new.iter().enumerate() {
-        let baseline = if k < n { old[k].baseline } else { old[n - 1].baseline + (k + 1 - n) as f64 * p.leading };
+        let baseline = baseline_at(k);
         let width = (content(r, *tc) + gaps(r) as f64 * space) * scale_of(k);
         let rect = [*x, baseline - ascent, x + width.max(1.0), baseline - descent];
         let set = (first..stop).contains(&k);
@@ -1361,7 +1383,10 @@ fn lay(p: &Prep, d: &EditDoc, faces: &[Face], sources: &mut [Sources], text: &st
         lines.push(Line { k, baseline, x: *x, tc: *tc, tw: *tw, text: drawn(r), bytes, hard_break, set, segs: grouped, rect });
     }
     let gone = (first..stop).filter(|&k| k >= new.len() && k < n).collect();
-    let below = new.len().saturating_sub(n) as f64 * p.leading;
+    let below = match resized {
+        Some(w) => (baseline_at(last_new) - descent - old[n - 1].baseline + descent / w.ratio).max(0.0),
+        None => new.len().saturating_sub(n) as f64 * p.leading,
+    };
     Ok((Lay { lines, gone, area }, below))
 }
 
@@ -1419,7 +1444,7 @@ struct Done {
 /// doesn't read back as typed, draws a glyph its font hasn't, or changes the page outside it.
 pub fn edit_block(d: &mut EditDoc, page: usize, lines: &[[f64; 4]], text: &str, grow: Grow) -> Result<Setting> {
     let before = d.clone();
-    let done = edit_block_width(d, page, lines, text, Search::Full, grow, None)?;
+    let done = edit_block_width(d, page, lines, text, Search::Full, grow, None, None)?;
     if let Err(e) = check_block(&before, d, page, &done) {
         *d = before;
         return Err(e);
@@ -1441,7 +1466,7 @@ pub fn reflow_text(d: &mut EditDoc, page: usize, lines: &[[f64; 4]], x: [f64; 2]
     }
     let before = d.clone();
     let text = block_text(d, page, lines)?;
-    let done = edit_block_width(d, page, lines, &text, Search::Full, grow, Some(x))?;
+    let done = edit_block_width(d, page, lines, &text, Search::Full, grow, Some(x), None)?;
     if let Err(e) = check_block(&before, d, page, &done) {
         *d = before;
         return Err(e);
@@ -1555,7 +1580,8 @@ fn said(s: &Show) -> (String, [i64; 4]) {
 }
 
 /// [`edit_block`] unchecked, at width `width` where it's a reflow.
-fn edit_block_width(d: &mut EditDoc, page: usize, lines: &[[f64; 4]], text: &str, search: Search, grow: Grow, width: Option<[f64; 2]>) -> Result<Done> {
+#[allow(clippy::too_many_arguments)]
+fn edit_block_width(d: &mut EditDoc, page: usize, lines: &[[f64; 4]], text: &str, search: Search, grow: Grow, width: Option<[f64; 2]>, dress: Option<&restyle::Dress>) -> Result<Done> {
     let b = gate(d, page, lines)?;
     let text = normalized(text, false)?;
     if let Grow::Fit(f) = grow
@@ -1575,6 +1601,9 @@ fn edit_block_width(d: &mut EditDoc, page: usize, lines: &[[f64; 4]], text: &str
         }
         if let Grow::Fit(f) = grow {
             p = p.scaled(f);
+        }
+        if let Some(dress) = dress {
+            p.wear(d, dress);
         }
         let faces = p.faces(d, &cache);
         let by = p.styles_of(&text);
@@ -1607,7 +1636,7 @@ fn edit_block_width(d: &mut EditDoc, page: usize, lines: &[[f64; 4]], text: &str
         let gap = if lay.lines.len() < n { lay.lines.last().map_or(0.0, |l| p.old[n - 1].baseline - l.baseline) } else { 0.0 };
         let (x0, x1) = lines.iter().fold((f64::MAX, f64::MIN), |(a, b), r| (a.min(r[0]), b.max(r[2])));
         let boxes: Vec<[f64; 4]> = lay.lines.iter().map(|l| l.rect).collect();
-        let now: Vec<[f64; 4]> = if width.is_some() {
+        let now: Vec<[f64; 4]> = if width.is_some() || dress.is_some() {
             boxes.clone()
         } else {
             lines[..lay.lines.len().min(n)].iter().map(|r| [x0, r[1], x1, r[3]]).collect()
@@ -1732,14 +1761,14 @@ fn emit(p: &Prep, w: &Walk, faces: &[Face], sources: &mut [Sources], lay: &Lay) 
         let mut ops = Vec::new();
         // Moved from where the operator would draw it: there and back, by its line's matrix.
         let origin = at.line * Point::ZERO;
-        let (dx, dy) = (l.x - if k < n { at.origin.x } else { origin.x }, if k < n { 0.0 } else { l.baseline - origin.y });
+        let (dx, dy) = (l.x - if k < n { at.origin.x } else { origin.x }, if k < n { l.baseline - p.old[k].baseline } else { l.baseline - origin.y });
         let back = |dx: f64, dy: f64| -> Option<(f64, f64)> {
             let m = at.line.as_coeffs();
             let det = m[0] * m[3] - m[1] * m[2];
             (det.abs() > 1e-12).then(|| ((m[3] * dx - m[2] * dy) / det, (m[0] * dy - m[1] * dx) / det))
         };
         // (From the line's own start: Td sets the text matrix to the line matrix moved.)
-        let td = if dx.abs() > 0.01 || dy.abs() > 0.01 { back(if k < n { l.x - origin.x } else { dx }, if k < n { 0.0 } else { dy }) } else { None };
+        let td = if dx.abs() > 0.01 || dy.abs() > 0.01 { back(if k < n { l.x - origin.x } else { dx }, dy) } else { None };
         if let Some((tx, ty)) = td {
             ops.push(Operation::new("Td", vec![super::super::real(tx), super::super::real(ty)]));
         }
@@ -1762,10 +1791,12 @@ fn emit(p: &Prep, w: &Walk, faces: &[Face], sources: &mut [Sources], lay: &Lay) 
             if a.font != b.font {
                 ops.push(Operation::new("Tf", vec![Obj::Name(b.font.clone()), Obj::from(b.size)]));
             }
-            if a.color != b.color
-                && let Some(c) = &b.fill_op
-            {
-                ops.push(c.clone());
+            if a.color != b.color {
+                match &b.fill_op {
+                    Some(c) => ops.push(c.clone()),
+                    None if p.was.is_some() => ops.extend(b.fill_ops.operations().unwrap_or_default()),
+                    None => {}
+                }
             }
         };
         // (Set smaller to fit: its size so, the operator's put back after.)
@@ -1774,6 +1805,16 @@ fn emit(p: &Prep, w: &Walk, faces: &[Face], sources: &mut [Sources], lay: &Lay) 
         }
         let stretches = by_style(&l.segs);
         let mut cur = home;
+        // Its type changed: the first stretch's font and colour set, whatever the operator's were.
+        let was = p.was.as_ref().map(|w| &w.shows[ai]);
+        if let Some(o) = was {
+            cur = stretches.first().map_or(home, |s| s.0);
+            let s = &p.shows[p.styles[cur].show];
+            ops.push(Operation::new("Tf", vec![Obj::Name(s.font.clone()), Obj::from(s.size)]));
+            if s.color != o.color {
+                ops.extend(s.fill_ops.operations().unwrap_or_default());
+            }
+        }
         let last = stretches.len().saturating_sub(1);
         for (j, (st, segs)) in stretches.iter().enumerate() {
             switch(&mut ops, cur, *st);
@@ -1782,7 +1823,15 @@ fn emit(p: &Prep, w: &Walk, faces: &[Face], sources: &mut [Sources], lay: &Lay) 
             let shown = &p.shows[p.styles[*st].show];
             ops.extend(sources[*st].emit(shown, &first, segs, 0.0, if j == 0 { &set } else { &[] }, if j == last { &reset } else { &[] })?);
         }
-        switch(&mut ops, cur, home);
+        match was {
+            Some(o) => {
+                ops.push(Operation::new("Tf", vec![Obj::Name(o.end_font.clone()), Obj::from(o.size)]));
+                if p.shows[p.styles[cur].show].color != o.color {
+                    ops.extend(o.fill_ops.operations().unwrap_or_default());
+                }
+            }
+            None => switch(&mut ops, cur, home),
+        }
         if p.fit != 1.0 {
             ops.push(Operation::new("Tf", vec![Obj::Name(at.font.clone()), Obj::from(at.size / p.fit)]));
         }
@@ -2100,6 +2149,27 @@ fn target_walk<'a>(d: &'a EditDoc, page: usize, target: &TextTarget, cache: &Fon
     }
 }
 
+fn shifted(r: [f64; 4], [dx, dy]: [f64; 2]) -> [f64; 4] {
+    [r[0] + dx, r[1] + dy, r[2] + dx, r[3] + dy]
+}
+
+/// The operators moving `selected` by `delta`, refused where a clip would cut it off there.
+fn move_edits(w: &Walk, selected: &[&Show], delta: [f64; 2]) -> Result<Vec<(Range<usize>, Vec<Operation>)>> {
+    for s in selected {
+        let moved = shifted(s.rect, delta);
+        let cut = s.clips.iter().any(|c| {
+            !c.exact
+                || c.rect.is_none_or(|r| {
+                    !(moved[0] >= r[0] - 0.5 && moved[1] >= r[1] - 0.5 && moved[2] <= r[2] + 0.5 && moved[3] <= r[3] + 0.5)
+                })
+        });
+        if cut {
+            return Err(invalid("This text is clipped to where it is, so moving it there would cut it off."));
+        }
+    }
+    translate_edits(w, selected, delta, MOVE_REFUSE)
+}
+
 /// Move `target`'s text on `page` by `delta` points (page space, positive right and down): its own
 /// show operators kept, so font, encoding, kerning, colour and turning stay as they were. Returns
 /// the box it now fills and its lines' boxes (for a block, its shifted lines).
@@ -2121,22 +2191,7 @@ pub fn move_text(d: &mut EditDoc, page: usize, target: &TextTarget, delta: [f64;
         let run = w.shows.get(i).ok_or_else(|| invalid("No such text run on this page."))?;
         selected.push(run);
     }
-    let [dx, dy] = delta;
-    let shift = |r: [f64; 4]| [r[0] + dx, r[1] + dy, r[2] + dx, r[3] + dy];
-    if delta != [0.0, 0.0] {
-        for s in &selected {
-            let moved = shift(s.rect);
-            let cut = s.clips.iter().any(|c| {
-                !c.exact
-                    || c.rect.is_none_or(|r| {
-                        !(moved[0] >= r[0] - 0.5 && moved[1] >= r[1] - 0.5 && moved[2] <= r[2] + 0.5 && moved[3] <= r[3] + 0.5)
-                    })
-            });
-            if cut {
-                return Err(invalid("This text is clipped to where it is, so moving it there would cut it off."));
-            }
-        }
-    }
+    let shift = |r| shifted(r, delta);
     if delta == [0.0, 0.0] {
         let lines: Vec<[f64; 4]> = match target {
             TextTarget::Run(index) => vec![w.shows[*index].rect],
@@ -2145,7 +2200,7 @@ pub fn move_text(d: &mut EditDoc, page: usize, target: &TextTarget, delta: [f64;
         let rect = lines.iter().fold([f64::MAX, f64::MAX, f64::MIN, f64::MIN], |r, l| [r[0].min(l[0]), r[1].min(l[1]), r[2].max(l[2]), r[3].max(l[3])]);
         return Ok((rect, lines));
     }
-    let edits = translate_edits(&w, &selected, delta, MOVE_REFUSE)?;
+    let edits = move_edits(&w, &selected, delta)?;
     let run_rect = if let TextTarget::Run(index) = target { Some(shift(w.shows[*index].rect)) } else { None };
     write_set(d, (w.content, w.spans, w.parts), w.pid, vec![], edits)?;
     let lines: Vec<[f64; 4]> = match target {
@@ -2500,7 +2555,7 @@ fn check_block(before: &EditDoc, after: &EditDoc, page: usize, done: &Done) -> R
     }
     let lh = leading.abs().max(1.0);
     let pad = [area[0] - lh / 2.0, area[1] - lh / 4.0, area[2] + lh / 2.0, area[3] + lh / 4.0];
-    if let Some(px) = super::super::verify::changed_outside(before, after, page, pad)?
+    if let Some(px) = super::super::verify::changed_outside(before, after, page, &[pad])?
         && px > 0
     {
         return Err(undone(format!("it would change the page outside the paragraph ({px} pixels)")));
