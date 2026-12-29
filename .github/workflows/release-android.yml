@@ -5,8 +5,6 @@ name: Release Android (Google Play)
 # uploads the AAB + R8 mapping to the Google Play internal testing track.
 on:
   workflow_dispatch:
-  schedule:
-    - cron: "0 0,17,18,23 * * *"
 
 permissions:
   contents: read

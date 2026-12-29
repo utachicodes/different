@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # publish-models.sh <artifact> <dist-dir>: verifies a prepared model artifact
 # against models/<kind>/manifest.tsv and publishes it to DAUST's release
-# service (https://utachicodes.github.io/release) with the job's GitHub OIDC token.
+# service (https://different.utachi.website/release) with the job's GitHub OIDC token.
 #
 #   publish-models.sh ocr-models "$RUNNER_TEMP/in/models-ocr-models"
 #
-# Environment: RELEASE (https://utachicodes.github.io/release), RELEASE_CHANNEL
+# Environment: RELEASE (https://different.utachi.website/release), RELEASE_CHANNEL
 # (check | dev | stable) and RELEASE_VERSION (default: the manifest's
 # "# version:"). `check` verifies everything and logs what would be published,
 # makes no network calls and publishes nothing.
@@ -24,7 +24,7 @@ manifest=$release_root/$subdir/manifest.tsv
 [ -d "$dist" ] || die "$dist is not a directory."
 
 : "${RELEASE:?Set RELEASE to the release service origin}"
-[ "$RELEASE" = https://utachicodes.github.io/release ] || die "RELEASE must be https://utachicodes.github.io/release."
+[ "$RELEASE" = https://different.utachi.website/release ] || die "RELEASE must be https://different.utachi.website/release."
 channel=${RELEASE_CHANNEL:-}
 case "$channel" in
   check | dev | stable) ;;

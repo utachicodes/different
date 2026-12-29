@@ -2,7 +2,7 @@ name: Release models
 
 # Prepares, verifies and publishes a model artifact (the PP-OCR ONNX models;
 # see models/<kind>/manifest.tsv) to DAUST's release service
-# (https://utachicodes.github.io/release).
+# (https://different.utachi.website/release).
 #
 # - prepare runs repository code with read-only contents, no environment, no
 #   secrets and no id-token. It builds the artifact from the manifest, verifies
@@ -263,7 +263,7 @@ jobs:
       - name: Verify the artifact and publish
         env:
           ARTIFACT: ${{ inputs.artifact }}
-          RELEASE: https://utachicodes.github.io/release
+          RELEASE: https://different.utachi.website/release
           RELEASE_CHANNEL: ${{ inputs.channel }}
           RELEASE_VERSION: ${{ inputs.version }}
         run: bash .github/release/publish-models.sh "$ARTIFACT" "$RUNNER_TEMP/in/models-$ARTIFACT"

@@ -19,7 +19,7 @@ if [ -f "$release/signing.pub" ]; then
   ssh=$({ printf '\0\0\0\x0bssh-ed25519\0\0\0\x20'; printf '%s' "$key" | openssl base64 -d -A | tail -c 32; } | openssl base64 -A)
   [ "${#ssh}" = 68 ] || die "signing.pub is not an ed25519 key."
 fi
-service="https://utachicodes.github.io/release/$(printf '%s' "$NAME" | tr '[:upper:]' '[:lower:]')"
+service="https://different.utachi.website/release/$(printf '%s' "$NAME" | tr '[:upper:]' '[:lower:]')"
 sed -e "s|@NAME@|$NAME|g" -e "s|@ID@|$ID|g" -e "s|@CLI@|$CLI|g" -e "s|@REPO@|$repo|g" -e "s|@SERVICE@|$service|g" \
   -e "s|@SIGNING_KEY@|$key|g" -e "s|@SSH_KEY@|$ssh|g" \
   "$release/$(basename "$1")" > "$1.next"

@@ -24,7 +24,7 @@ env:
 jobs:
   test-linux:
     name: Tests (Linux release)
-    runs-on: blacksmith-8vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     timeout-minutes: 45
     env:
       RUSTFLAGS: "-C link-arg=-fuse-ld=mold"

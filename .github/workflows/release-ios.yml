@@ -4,8 +4,6 @@ name: Release iOS (TestFlight)
 # builds, signs and distributes the iOS app to TestFlight.
 on:
   workflow_dispatch:
-  schedule:
-    - cron: "0 0,17,18,23 * * *"
 
 permissions:
   contents: write

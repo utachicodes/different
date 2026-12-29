@@ -28,7 +28,7 @@ env:
 jobs:
   guardrails:
     name: Guardrails & site build
-    runs-on: blacksmith-8vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -65,14 +65,14 @@ jobs:
         run: node --test ".github/site/test/*.test.mjs"
       - name: Check placeholder site build
         run: |
-          SITE_URL=https://utachicodes.github.io/different bash site/build.sh
+          SITE_URL=https://different.utachi.website bash site/build.sh
           for f in index.html privacy/index.html 404.html index.md llms.txt sitemap.xml icon.svg; do
             test -s "site/dist/different/$f"
           done
 
   check-linux:
     name: Clippy (Linux)
-    runs-on: blacksmith-8vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

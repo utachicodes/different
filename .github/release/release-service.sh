@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # Publishes Different's desktop and cli artifacts to DAUST's release service
-# (https://utachicodes.github.io/release) using the job's GitHub OIDC token, through its shared client,
+# (https://different.utachi.website/release) using the job's GitHub OIDC token, through its shared client,
 # vendored as release-client.sh (as Hex's is), so nothing fetched at run time executes here.
 #
 #   release-service.sh publish <artifact> <dist> <notes-url>
 #
-# Environment: RELEASE (https://utachicodes.github.io/release), RELEASE_VERSION, RELEASE_CHANNEL.
+# Environment: RELEASE (https://different.utachi.website/release), RELEASE_VERSION, RELEASE_CHANNEL.
 . "$(dirname "$0")/lib.sh"
 
 : "${RELEASE:?Set RELEASE to the release service origin}"
@@ -15,8 +15,8 @@ app=$(printf '%s' "$NAME" | tr '[:upper:]' '[:lower:]')
 v=$RELEASE_VERSION
 
 case "$RELEASE" in
-  https://utachicodes.github.io/release) ;;
-  *) die "RELEASE must be https://utachicodes.github.io/release." ;;
+  https://different.utachi.website/release) ;;
+  *) die "RELEASE must be https://different.utachi.website/release." ;;
 esac
 
 temporary=$(mktemp -d)

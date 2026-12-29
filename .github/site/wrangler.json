@@ -19,8 +19,8 @@
         { "binding": "WASM", "bucket_name": "different-dev-web-assets" }
       ],
       "routes": [
-        { "pattern": "dev.utachicodes.github.io/different", "zone_id": "77f0606f3940695f194f6471aeb06b33" },
-        { "pattern": "dev.utachicodes.github.io/different/*", "zone_id": "77f0606f3940695f194f6471aeb06b33" }
+        { "pattern": "dev.different.utachi.website", "zone_id": "77f0606f3940695f194f6471aeb06b33" },
+        { "pattern": "dev.different.utachi.website/*", "zone_id": "77f0606f3940695f194f6471aeb06b33" }
       ]
     },
     "production": {
@@ -31,8 +31,8 @@
         { "binding": "WASM", "bucket_name": "different-production-web-assets" }
       ],
       "routes": [
-        { "pattern": "utachicodes.github.io/different", "zone_id": "e939e38afc3433ef27214cc087dc5ba3" },
-        { "pattern": "utachicodes.github.io/different/*", "zone_id": "e939e38afc3433ef27214cc087dc5ba3" }
+        { "pattern": "different.utachi.website", "zone_id": "e939e38afc3433ef27214cc087dc5ba3" },
+        { "pattern": "different.utachi.website/*", "zone_id": "e939e38afc3433ef27214cc087dc5ba3" }
       ]
     }
   }
