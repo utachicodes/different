@@ -1236,7 +1236,7 @@ fn pages(app: &App, k: &Kit, dark: bool, side: Option<usize>, shown: Option<(&Ta
         {
             world = world.children(crate::edit::notes::layer(app, v, doc, i, k, focused));
             if focused {
-                pill = pill.or_else(|| crate::edit::table_edit::pill(app, v, i, k));
+                pill = pill.or_else(|| crate::edit::table_edit::pill(app, v, i, k)).or_else(|| crate::edit::text_format::pill(app, v, i, k));
             }
             crate::media::layer(app, v, doc, i, focused, &mut media);
         }
@@ -1244,7 +1244,7 @@ fn pages(app: &App, k: &Kit, dark: bool, side: Option<usize>, shown: Option<(&Ta
     if !media.is_empty() {
         world = world.child(el().key("media").absolute(0.0, 0.0).size(l.width, (l.height - v.origin_y).max(1.0)).children(media));
     }
-    // The picked table's pill over every page.
+    // The picked table's or text's bar over every page.
     body = body.child(world.children(pill));
     if focused { body = body.children(crate::edit::placement::resume(app)); }
     body

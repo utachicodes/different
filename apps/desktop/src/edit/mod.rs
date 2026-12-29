@@ -35,6 +35,7 @@ pub mod stamps;
 pub mod table_edit;
 pub mod text_box;
 pub mod text_edit;
+pub mod text_format;
 #[cfg(target_arch = "wasm32")]
 pub mod text_fonts;
 pub mod tool_palette;
@@ -243,6 +244,7 @@ pub struct Edit {
     pub(crate) placement: placement::State,
     /// A line of text being edited.
     pub te: text_edit::State,
+    pub tf: text_format::State,
     /// A text box being typed in.
     pub tb: text_box::State,
     /// Added images: the picked one, and files dragged over a page.

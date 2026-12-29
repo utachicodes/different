@@ -323,6 +323,11 @@ fn picked_text(s: &App) -> Option<(usize, &TextPick)> {
     }
 }
 
+/// The page and the text picked on it, not typed in.
+pub(super) fn picked_at_rest(s: &App) -> Option<(usize, &TextPick)> {
+    picked_text(s).filter(|_| !typing(s))
+}
+
 /// Where page `page`'s picked text is.
 pub(super) fn picked_rect(s: &App, page: usize) -> Option<[f64; 4]> {
     picked_text(s).filter(|p| p.0 == page).map(|p| p.1.rect)
@@ -590,9 +595,10 @@ fn press(s: &mut App, page: usize, pt: [f64; 2], alt: bool) {
             s.edit.el.grab = Some(Grab { page, act: Act::Move, from: pt, start: rect, rect, going: false, again });
         }
         Some(Hit::Text(t)) => {
+            // (A click types there at once; a drag moves it.)
             let rect = t.rect;
             select(s, page, Element::Text(t));
-            s.edit.el.grab = Some(Grab { page, act: Act::Move, from: pt, start: rect, rect, going: false, again: false });
+            s.edit.el.grab = Some(Grab { page, act: Act::Move, from: pt, start: rect, rect, going: false, again: true });
         }
         None => {
             s.edit.el.picked = None;
@@ -1485,6 +1491,13 @@ mod tests {
             self.frame();
         }
 
+        /// The text at `at` picked, not typed in: a click types there, and Esc goes back.
+        fn pick(&mut self, page: usize, at: [f64; 2]) {
+            self.click(page, at);
+            assert!(self.rt.state.edit.te.open.is_some(), "a click types in it");
+            self.press(Key::Escape);
+        }
+
         fn key(&mut self, key: Key, mods: Mods) {
             self.rt.key(KeyEvent { key, mods });
             self.frame();
@@ -1533,8 +1546,8 @@ mod tests {
     #[test]
     fn text_is_picked_moved_nudged_typed_in_and_deleted() {
         let mut b = Bench::new("text");
-        b.click(0, PARA);
-        assert_eq!(picked_kind(&b.rt.state), Some(Kind::Text), "a click picks the paragraph");
+        b.pick(0, PARA);
+        assert_eq!(picked_kind(&b.rt.state), Some(Kind::Text), "its paragraph is picked");
         assert!(b.rt.find("text-select-frame").is_some() && b.rt.find("text-handle-right").is_some());
         assert_eq!(b.undos(), 0);
         let was = b.words(0)[0].rect;
@@ -1573,7 +1586,7 @@ mod tests {
         b.press(Key::Escape);
         assert_eq!(picked_kind(&b.rt.state), None);
 
-        b.click(0, [PARA[0] + 63.0, PARA[1] + 30.0]);
+        b.pick(0, [PARA[0] + 63.0, PARA[1] + 30.0]);
         b.press(Key::Backspace);
         assert!(!b.words(0).iter().any(|r| r.text.contains("first line")), "it's gone");
         assert!(b.words(0).iter().any(|r| r.text.contains("of its own")), "and nothing else is");
@@ -1582,9 +1595,59 @@ mod tests {
     }
 
     #[test]
+    fn text_is_typed_in_with_one_click_and_its_type_changed_from_the_bar() {
+        let mut b = Bench::new("format");
+        assert!(b.rt.find("text-format").is_none());
+        b.click(0, PARA);
+        assert!(b.rt.state.edit.te.open.is_some() && b.rt.find("text-format").is_some());
+        let size = b.words(0)[0].size;
+        for c in "Zq".chars() {
+            b.press(Key::Text(c.to_string()));
+        }
+        // What's typed is kept, and typing goes on in the new type.
+        b.pill("text-larger");
+        assert!(b.words(0)[0].size > size);
+        assert!(b.words(0).iter().any(|r| r.text.contains("Zq")));
+        assert_eq!(b.undos(), 2);
+        assert!(b.rt.state.edit.te.open.is_some());
+        b.press(Key::Text("x".into()));
+        assert!(b.rt.state.edit.te.text.text.contains("Zqx"), "{}", b.rt.state.edit.te.text.text);
+
+        // Words selected change alone, and stay selected.
+        let all = b.rt.state.edit.te.text.text.clone();
+        let (from, to) = (all.find("line").unwrap(), all.find("line").unwrap() + 4);
+        b.rt.state.edit.te.text.set_selection(from, to);
+        b.pill("text-bold");
+        // (A line's words in two faces are one run, named by its first's: the styles tell them apart.)
+        let bold = |b: &Bench, words: &str| {
+            let ed = &b.rt.state.tab().unwrap().edit.editor.as_ref().unwrap().doc;
+            let r = b.words(0).into_iter().find(|r| r.text.contains(words)).unwrap();
+            engine::coverage(ed, 0, r.index).unwrap();
+            let mid = (r.rect[1] + r.rect[3]) / 2.0;
+            let at = |x: f64| engine::sample_style_at(ed, 0, [x, mid]).unwrap().unwrap().style.bold;
+            (at(r.rect[0] + 4.0), at(r.rect[0] + 62.0), at(r.rect[2] - 4.0))
+        };
+        assert_eq!(bold(&b, "The first line"), (false, true, false));
+        assert_eq!(bold(&b, "Zqx"), (false, false, false));
+        let t = &b.rt.state.edit.te.text;
+        assert_eq!((t.anchor, t.focus), (from, to));
+        b.pill("text-bold");
+        assert_eq!(bold(&b, "The first line"), (false, false, false), "pressed again it's off");
+
+        // From the menus, typing still open under them.
+        b.pill("text-font");
+        assert!(b.rt.state.own_menu.is_some() && b.rt.state.edit.te.open.is_some());
+        b.press(Key::Escape);
+        b.press(Key::Escape);
+        assert!(b.rt.state.edit.te.open.is_none() && b.rt.find("text-format").is_some(), "picked, the bar stays");
+        b.pill("text-italic");
+        assert!(b.words(0)[0].font.contains("Oblique") || b.words(0)[0].font.contains("Italic"), "{:?}", b.words(0)[0]);
+    }
+
+    #[test]
     fn a_paragraph_is_set_anew_at_the_width_it_is_dragged_to() {
         let mut b = Bench::new("width");
-        b.click(0, PARA);
+        b.pick(0, PARA);
         let r = picked_text(&b.rt.state).unwrap().1.rect;
         let y = (r[1] + r[3]) / 2.0;
         b.hold(0, [r[2] + 1.0, y], [r[2] - 80.0, y]);
@@ -1718,7 +1781,7 @@ mod tests {
     #[test]
     fn an_edit_that_fails_says_so_under_what_it_was_about() {
         let mut b = Bench::new("fails");
-        b.click(0, PARA);
+        b.pick(0, PARA);
         b.rt.update(|s, _| {
             let why = String::from("why");
             s.edit.error = Some(why);
@@ -1728,7 +1791,7 @@ mod tests {
         assert!(b.rt.find("element-error").is_some());
         assert!(b.rt.state.edit.error.is_none(), "the sidebar doesn't say it too");
         assert!(current_error(&b.rt.state).is_some_and(|e| e.contains("why")));
-        b.click(0, PARA);
+        b.pick(0, PARA);
         assert!(current_error(&b.rt.state).is_none(), "the next press clears it");
     }
 

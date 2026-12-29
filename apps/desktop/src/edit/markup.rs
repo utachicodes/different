@@ -599,7 +599,7 @@ pub(super) fn text_box_color(s: &App) -> [f64; 3] {
     s.edit.mk.sampled_color.unwrap_or_else(|| rgb(color(s.edit.mk.ink, false)))
 }
 
-fn srgb_color(c: [f64; 3]) -> Color {
+pub(super) fn srgb_color(c: [f64; 3]) -> Color {
     Color {
         r: rune::color::srgb_decode(c[0].clamp(0.0, 1.0) as f32),
         g: rune::color::srgb_decode(c[1].clamp(0.0, 1.0) as f32),
@@ -621,7 +621,7 @@ fn style_from_parts(font: Option<FontSpec>, size: f64, color: [f64; 3]) -> TextS
     TextStyle { font, size: ((size * 10.0).round() / 10.0).clamp(annots::FIT_MIN, 144.0), color: Some(color.map(|v| v.clamp(0.0, 1.0))), bold, italic }
 }
 
-fn format_size(size: f64) -> String {
+pub(super) fn format_size(size: f64) -> String {
     if (size - size.round()).abs() < 0.05 { format!("{:.0}", size.round()) } else { format!("{size:.1}") }
 }
 
@@ -2403,6 +2403,14 @@ fn same_font(a: &Option<FontSpec>, b: &Option<FontSpec>) -> bool {
 
 fn font_submenu(s: &App, page: Option<usize>, current: &Option<FontSpec>) -> (Vec<crate::own_menu::Row>, Vec<Option<FontSpec>>) {
     use crate::own_menu::{Item, Rows};
+    let sample = Rows::new().item(Item::new("font-sample-style", t::markup_sample_style()).icon(&EYEDROPPER)).group();
+    let (rows, fonts) = font_rows(s, page, current, sample);
+    (rows.done(), fonts)
+}
+
+/// `rows`, then the page's fonts and the common ones, each `font-` and its place among those given.
+pub(super) fn font_rows(s: &App, page: Option<usize>, current: &Option<FontSpec>, mut rows: crate::own_menu::Rows) -> (crate::own_menu::Rows, Vec<Option<FontSpec>>) {
+    use crate::own_menu::Item;
     let mut fonts = page.and_then(|p| s.tab()?.edit.editor.as_ref().map(|ed| annots::page_font_families(&ed.doc, p))).unwrap_or_default();
     let on_page = fonts.len();
     for font in annots::common_text_box_fonts().into_iter().chain([current.clone()]) {
@@ -2410,14 +2418,18 @@ fn font_submenu(s: &App, page: Option<usize>, current: &Option<FontSpec>) -> (Ve
             fonts.push(font);
         }
     }
-    let mut rows = Rows::new().item(Item::new("font-sample-style", t::markup_sample_style()).icon(&EYEDROPPER)).group();
     for (i, font) in fonts.iter().enumerate() {
         if i == on_page && on_page > 0 {
             rows = rows.group();
         }
         rows = rows.item(Item::new(format!("font-{i}"), annots::text_box_font_label(font.as_ref())).checked(same_font(font, current)));
     }
-    (rows.done(), fonts)
+    (rows, fonts)
+}
+
+/// Colour `i` as text and lines take it.
+pub(super) fn ink_rgb(i: usize) -> [f64; 3] {
+    rgb(color(i, false))
 }
 
 fn colour_item(now: usize, custom: Option<[f64; 3]>, light: bool) -> crate::own_menu::Item {

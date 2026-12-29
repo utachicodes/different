@@ -20,7 +20,7 @@
 use reader_i18n::t;
 use crate::app::App;
 use reader_ops::edit::Op;
-use reader_ops::edit::text::{self as engine, Coverage, Grow, Preview, Run};
+use reader_ops::edit::text::{self as engine, Coverage, Grow, Preview, Run, apart};
 use rune::shape::Shape;
 use rune::{Color, Drag, El, Icon, Phase, TextEdit, Tx, canvas, el, row, text, text_input};
 use rune_kit::{Button, ButtonVariant, ControlSize, Kit};
@@ -473,6 +473,11 @@ pub(super) fn pick_at(s: &App, page: usize, pt: [f64; 2], alt: bool, now: bool) 
 /// The text of `page` that is where `rect` was: after an edit, which made its paragraphs and lines
 /// others.
 pub(super) fn pick_near(s: &App, page: usize, rect: [f64; 4]) -> Option<TextPick> {
+    pick_as(s, page, rect, None)
+}
+
+/// [`pick_near`], a line or a paragraph where it's known which it was.
+pub(super) fn pick_as(s: &App, page: usize, rect: [f64; 4], line: Option<bool>) -> Option<TextPick> {
     let shared = |r: &[f64; 4]| {
         let side = |i: usize| (r[i + 2].min(rect[i + 2]) - r[i].max(rect[i])).max(0.0);
         let area = |r: &[f64; 4]| ((r[2] - r[0]) * (r[3] - r[1])).max(1e-6);
@@ -481,8 +486,10 @@ pub(super) fn pick_near(s: &App, page: usize, rect: [f64; 4]) -> Option<TextPick
     };
     let best = |v: Vec<TextPick>| v.into_iter().map(|p| (shared(&p.rect), p)).filter(|p| p.0 > 0.0).max_by(|a, b| a.0.total_cmp(&b.0));
     let para = paras_now(s, page).and_then(|ps| best(ps.iter().map(TextPick::para).collect()));
-    let line = best(runs(s, page).iter().map(TextPick::line).collect());
-    match (para, line) {
+    let found = best(runs(s, page).iter().map(TextPick::line).collect());
+    match (para, found) {
+        (Some(p), _) if line == Some(false) => Some(p.1),
+        (_, Some(l)) if line == Some(true) => Some(l.1),
         (Some(p), Some(l)) => Some(if l.0 > p.0 { l.1 } else { p.1 }),
         (p, l) => p.or(l).map(|v| v.1),
     }
@@ -498,8 +505,71 @@ pub(super) fn unseen(s: &App, page: usize) -> bool {
 /// The page and place of what's being typed in, as set now.
 pub(super) fn open_area(s: &App) -> Option<(usize, [f64; 4])> {
     let o = s.edit.te.open.as_ref().filter(|o| s.tab().is_some_and(|t| t.id == o.tab))?;
-    let now = s.edit.te.drawn.borrow().as_ref().map(|d| d.1.preview.rect).filter(|r| r[2] > r[0]);
-    Some((o.page, now.unwrap_or_else(|| o.rect())))
+    let was = o.rect();
+    // (A paragraph's drawing is of its lines set anew: the rest are where they were.)
+    let now = s.edit.te.drawn.borrow().as_ref().map(|d| d.1.preview.rect).filter(|r| r[2] > r[0]).map(|r| match o.para() {
+        Some(_) => [r[0].min(was[0]), r[1].min(was[1]), r[2].max(was[2]), r[3].max(was[3])],
+        None => r,
+    });
+    Some((o.page, now.unwrap_or(was)))
+}
+
+/// Typing as it was, to go on with after its type changes: the text, the selection (bytes), and
+/// whether it's a line's.
+pub(super) struct Typing {
+    text: String,
+    sel: (usize, usize),
+    pub(super) line: bool,
+}
+
+impl Typing {
+    /// The characters selected, where some of a paragraph's are.
+    pub(super) fn range(&self) -> Option<[usize; 2]> {
+        let at = |b: usize| self.text[..b.min(self.text.len())].chars().count();
+        let (a, b) = (self.sel.0.min(self.sel.1), self.sel.0.max(self.sel.1));
+        (b > a && !self.line).then(|| [at(a), at(b)])
+    }
+}
+
+pub(super) fn typing_state(s: &App) -> Option<Typing> {
+    open_area(s)?;
+    let o = s.edit.te.open.as_ref()?;
+    let t = &s.edit.te.text;
+    Some(Typing { text: t.text.clone(), sel: (t.anchor, t.focus), line: o.para().is_none() })
+}
+
+/// The text at `rect` of `page` open again as it was typed in (`was`).
+pub(super) fn resume(s: &mut App, page: usize, rect: [f64; 4], was: Typing) {
+    let Some(p) = pick_as(s, page, rect, Some(was.line)) else { return };
+    let r = p.lines.first().copied().unwrap_or(p.rect);
+    // (Its error, where the change failed, still said.)
+    let error = s.edit.el.error.take();
+    press(s, page, [r[2] - 0.5, (r[1] + r[3]) / 2.0], was.line);
+    s.edit.el.error = error;
+    // (A new font may have set joined letters, ﬁ, apart: the same letters selected.)
+    let now = &s.edit.te.text.text;
+    if s.edit.te.open.is_some() && apart(now) == apart(&was.text) {
+        let at = |b: usize| {
+            let n = apart(&was.text[..b.min(was.text.len())]).len();
+            now.char_indices().map(|(i, _)| i).chain([now.len()]).find(|&i| apart(&now[..i]).len() >= n).unwrap_or(now.len())
+        };
+        let (a, b) = (at(was.sel.0), at(was.sel.1));
+        s.edit.te.text.set_selection(a, b);
+    }
+}
+
+/// Where what's selected starts in the text being typed in, or the character before the caret is:
+/// what the formatting bar tells the style of (page space).
+pub(super) fn styled_point(s: &App) -> Option<[f64; 2]> {
+    open_area(s)?;
+    let o = s.edit.te.open.as_ref()?;
+    let size = o.para().map_or_else(|| if let What::Line { run, .. } = &o.what { run.size } else { 0.0 }, |p| p.size);
+    let t = &s.edit.te.text;
+    let at = |b: usize| t.text[..b.min(t.text.len())].chars().count();
+    let (a, b) = (at(t.anchor.min(t.focus)), at(t.anchor.max(t.focus)));
+    let i = if b > a { a } else { a.saturating_sub(1) };
+    let d = s.edit.te.drawn.borrow().as_ref().map(|d| d.1.clone())?;
+    Some([d.preview.carets.get(i)? + 0.1 * size, d.preview.baselines.get(i)? - 0.25 * size])
 }
 
 /// A press anywhere on the pages: what the last edit left to say or to offer goes.
@@ -1072,7 +1142,8 @@ pub fn overlay(s: &App, i: usize, z: f32, k: &Kit, mut e: El) -> El {
         .on_submit(|s: &mut App, _tx: &mut Tx| s.edit.te.text.insert("\n"))
         // Cmd/Ctrl+Return and Esc close it, focus going with it (`keymap.rs`'s TextEdit layer).
         .on_focus_change(|s: &mut App, on, _tx: &mut Tx| {
-            if !on {
+            // (Not to a menu: the formatting bar's act on it.)
+            if !on && s.own_menu.is_none() {
                 commit(s);
             }
         });

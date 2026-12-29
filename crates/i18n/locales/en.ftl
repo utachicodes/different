@@ -1184,6 +1184,13 @@ text-click-block = Click a paragraph or line to change its text, { $alt }-click 
 text-line-only = Changed a line at a time: { $why }
 text-split = Split before this line
 text-join = Join with the next
+# The bar over the page's own text while it's edited, for screen readers.
+text-format = Text formatting
+# That bar's buttons: the text's weight, slant and size.
+text-bold = Bold
+text-italic = Italic
+text-larger = Larger
+text-smaller = Smaller
 text-wont-fit = It doesn’t fit in the space below it
 text-fit = Fit ({ $size } pt)
 text-fit-none = A tenth smaller, it still doesn’t fit
@@ -1193,8 +1200,8 @@ text-close-up = Close up the space
 # name, $why the editor's reason.
 edit-page = Edit
 edit-page-long = Edit text, images and tables
-edit-hint = Click to select · Double-click to type · { $alt }-click for one line
-edit-hint-mac = Click to select · Double-click to type · ⌥-click for one line
+edit-hint = Click to type · Drag to move · { $alt }-click for one line
+edit-hint-mac = Click to type · Drag to move · ⌥-click for one line
 edit-scan-hint = This page is a scan: its words are part of the picture
 edit-image = Edit image
 edit-table = Edit table
