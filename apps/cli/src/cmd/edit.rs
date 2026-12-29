@@ -1592,7 +1592,7 @@ pub fn move_text(a: &MoveTextArgs, g: &Global) -> Result<(), Fail> {
 
 #[derive(Args, Debug)]
 #[command(group(ArgGroup::new("target").required(true).args(["run", "block", "match_text"])))]
-#[command(group(ArgGroup::new("action").required(true).args(["text", "delete", "width"])))]
+#[command(group(ArgGroup::new("action").required(true).multiple(true).args(["text", "delete", "width", "font", "font_file", "size", "color", "bold", "italic"])))]
 pub struct EditTextArgs {
     #[command(flatten)]
     pub files: EditFiles,
@@ -1616,7 +1616,8 @@ pub struct EditTextArgs {
     /// With --match: every run on the page matching it.
     #[arg(long, requires = "match_text", conflicts_with = "occurrence")]
     pub all: bool,
-    /// What it says after.
+    /// What it says after. Left out, with --font, --size, --color, --bold or --italic, it says what it
+    /// did in that type (a block set anew to fit its column).
     #[arg(long, allow_hyphen_values = true)]
     pub text: Option<String>,
     /// Remove the run or block instead of setting it.
@@ -1627,20 +1628,26 @@ pub struct EditTextArgs {
     pub width: Option<String>,
     /// Set the run in this standard font or system family instead of its own (a new face for a
     /// line whose font can't set the text).
-    #[arg(long, conflicts_with = "block")]
+    #[arg(long)]
     pub font: Option<String>,
     /// Or in this TTF, OTF or collection (embedded, subsetted to the text).
-    #[arg(long, value_name = "PATH", conflicts_with = "block")]
+    #[arg(long, value_name = "PATH")]
     pub font_file: Option<String>,
     /// The face's index in a collection (0 is the first).
     #[arg(long, default_value_t = 0)]
     pub font_index: u32,
     /// Override the run's font size, in points.
-    #[arg(long, conflicts_with_all = ["block", "delete"])]
+    #[arg(long, conflicts_with = "delete")]
     pub size: Option<f64>,
     /// Override the run's text colour: a name (black, red...) or #rrggbb.
-    #[arg(long, conflicts_with_all = ["block", "delete"])]
+    #[arg(long, conflicts_with = "delete")]
     pub color: Option<String>,
+    /// Make it bold, or with =false not.
+    #[arg(long, num_args = 0..=1, default_missing_value = "true", require_equals = true, conflicts_with_all = ["text", "delete", "width"])]
+    pub bold: Option<bool>,
+    /// Make it italic, or with =false not.
+    #[arg(long, num_args = 0..=1, default_missing_value = "true", require_equals = true, conflicts_with_all = ["text", "delete", "width"])]
+    pub italic: Option<bool>,
     /// A block left a line or more shorter: close up the space below it too, where the editor
     /// would offer to.
     #[arg(long, requires = "block")]
@@ -1661,6 +1668,25 @@ pub fn edit_text(a: &EditTextArgs, g: &Global) -> Result<(), Fail> {
         Set(&'a str),
         Delete,
         Width(&'a str),
+        Style(reader_ops::edit::text::Restyle),
+    }
+    let font = match (&a.font, &a.font_file) {
+        (None, None) => None,
+        _ => Some(crate::cmd::draw::font_from(&a.font, &a.font_file, a.font_index)?),
+    };
+    let color = match &a.color {
+        Some(c) => {
+            let rgba = crate::cmd::render::parse_color(c)?;
+            if rgba[3] == 0 {
+                return Err(Fail::usage("text colour can't be transparent: leave --color out to keep the run's colour"));
+            }
+            Some([rgba[0] as f64 / 255.0, rgba[1] as f64 / 255.0, rgba[2] as f64 / 255.0])
+        }
+        None => None,
+    };
+    let styled = font.is_some() || color.is_some() || a.size.is_some() || a.bold.is_some() || a.italic.is_some();
+    if a.block.is_some() && styled && (a.text.is_some() || a.width.is_some()) {
+        return Err(Fail::usage("a block's type changes without --text or --width: change its words first, then its type"));
     }
     edit_each("edit-text", &a.files, g, |input, doc| {
         let page = a.page.checked_sub(1).filter(|p| *p < doc.page_count()).ok_or_else(|| Fail::usage(format!("page {} is not in the document ({} pages)", a.page, doc.page_count())))?;
@@ -1668,10 +1694,19 @@ pub fn edit_text(a: &EditTextArgs, g: &Global) -> Result<(), Fail> {
             (Some(t), false, None) => Action::Set(t),
             (None, true, None) => Action::Delete,
             (None, false, Some(w)) => Action::Width(w),
+            (None, false, None) if styled => Action::Style(reader_ops::edit::text::Restyle { font: font.clone(), size: a.size, color, bold: a.bold, italic: a.italic }),
             _ => return Err(Fail::usage("give one of --text, --delete or --width")),
         };
         if let Some(n) = a.block {
             match action {
+                Action::Style(style) => {
+                    let lines = block_lines(input.doc()?, page, n, true)?;
+                    let reader_ops::edit::OpResult::Placed { rect, lines: now, setting: s } = doc.apply(Op::StyleText { page, target: TextTarget::Block(lines), range: None, style, grow: if a.overlap { reader_ops::edit::text::Grow::Overlap } else { Default::default() } }).map_err(Fail::from)? else {
+                        return Err(Fail::usage("not a text edit"));
+                    };
+                    let details = serde_json::json!({"page": a.page, "block": n, "rect": round_rect(rect), "lines": now.iter().map(|l| round_rect(*l)).collect::<Vec<_>>(), "fallbacks": s.fallbacks});
+                    return Ok((SaveOptions::default(), details, fallback_warnings(&s)));
+                }
                 Action::Delete => {
                     let lines = block_lines(input.doc()?, page, n, true)?;
                     let reader_ops::edit::OpResult::Text(s) = doc.apply(Op::DeleteText { page, target: TextTarget::Block(lines) }).map_err(Fail::from)? else {
@@ -1784,25 +1819,22 @@ pub fn edit_text(a: &EditTextArgs, g: &Global) -> Result<(), Fail> {
         let mut order = targets.clone();
         order.sort_unstable_by(|a, b| b.cmp(a));
         let delete = a.delete;
-        let (text, font, color) = match action {
-            Action::Delete => (String::new(), None, None),
-            Action::Set(t) => {
-                let font = match (&a.font, &a.font_file) {
-                    (None, None) => None,
-                    _ => Some(crate::cmd::draw::font_from(&a.font, &a.font_file, a.font_index)?),
+        if let Action::Style(style) = action {
+            let mut fallbacks = Vec::new();
+            let mut warnings = Vec::new();
+            for &index in &order {
+                let reader_ops::edit::OpResult::Placed { setting: s, .. } = doc.apply(Op::StyleText { page, target: TextTarget::Run(index), range: None, style: style.clone(), grow: Default::default() }).map_err(Fail::from)? else {
+                    return Err(Fail::usage("not a text edit"));
                 };
-                let color = match &a.color {
-                    Some(c) => {
-                        let rgba = crate::cmd::render::parse_color(c)?;
-                        if rgba[3] == 0 {
-                            return Err(Fail::usage("text colour can't be transparent: leave --color out to keep the run's colour"));
-                        }
-                        Some([rgba[0] as f64 / 255.0, rgba[1] as f64 / 255.0, rgba[2] as f64 / 255.0])
-                    }
-                    None => None,
-                };
-                (t.to_string(), font, color)
+                warnings.extend(fallback_warnings(&s));
+                fallbacks.extend(s.fallbacks);
             }
+            let runs: Vec<usize> = order.iter().rev().map(|i| i + 1).collect();
+            return Ok((SaveOptions::default(), serde_json::json!({"page": a.page, "runs": runs, "styled": runs.len(), "text": from, "fallbacks": fallbacks}), warnings));
+        }
+        let text = match action {
+            Action::Set(t) => t.to_string(),
+            Action::Delete | Action::Style(_) => String::new(),
             Action::Width(_) => return Err(Fail::usage("--width needs --block")),
         };
         let mut settings = Vec::new();
