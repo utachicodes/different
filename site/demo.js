@@ -19,16 +19,22 @@
     undo.disabled = !done.length;
   });
 
-  // Each word its own element, so a drag marks whole words.
+  // Each word its own element, so a drag marks whole words. A word keeps its look and its marks.
   function words(el) {
-    var text = el.textContent;
+    var parts = [], like = null, walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+    while (walk.nextNode()) {
+      var own = walk.currentNode.parentElement.closest('.w');
+      if (own) like = own;
+      walk.currentNode.data.split(/([ \n\t\u00a0]+)/).forEach(function (text) {
+        if (text) parts.push({ text: text, like: own || like });
+      });
+    }
     el.textContent = '';
-    text.split(/(\s+)/).forEach(function (part) {
-      if (!part) return;
-      if (/^\s+$/.test(part)) return el.append(' ');
-      var w = document.createElement('span');
-      w.className = 'w';
-      w.textContent = part;
+    parts.forEach(function (part) {
+      if (/^[ \n\t\u00a0]+$/.test(part.text)) return el.append(' ');
+      var w = part.like ? part.like.cloneNode(false) : document.createElement('span');
+      w.classList.add('w');
+      w.textContent = part.text;
       el.append(w);
     });
   }
@@ -47,6 +53,7 @@
       if (t === 'edit') el.contentEditable = 'true';
       else el.removeAttribute('contenteditable');
     });
+    typing();
   }
   tools.forEach(function (b) { b.addEventListener('click', function () { pick(b.dataset.tool); }); });
 
@@ -54,12 +61,17 @@
   function mark(list, kind) {
     list = list.filter(function (w) { return !w.classList.contains('gone') && !(kind === 'hi' && w.classList.contains('hi')); });
     if (!list.length) return;
-    var was = list.map(function (w) { return { w: w, text: w.textContent, cls: w.className }; });
+    // By place, not by element: an edit since then, taken back, leaves the same words in new elements.
+    var at = [].slice.call(page.querySelectorAll('.w'));
+    var was = list.map(function (w) { return { i: at.indexOf(w), text: w.textContent, cls: w.className }; });
     list.forEach(function (w) {
       w.classList.add(kind);
       if (kind === 'gone') w.textContent = '\u2007'.repeat(Math.max(2, w.textContent.length));
     });
-    did(function () { was.forEach(function (o) { o.w.className = o.cls; o.w.textContent = o.text; }); });
+    did(function () {
+      var now = page.querySelectorAll('.w');
+      was.forEach(function (o) { now[o.i].className = o.cls; now[o.i].textContent = o.text; });
+    });
   }
   function wordAt(e) {
     var el = document.elementFromPoint(e.clientX, e.clientY);
@@ -147,23 +159,135 @@
     p.addEventListener('pointercancel', end);
   });
 
-  // Edit: plain text, taken back whole.
-  texts.forEach(function (el) {
-    var was;
-    el.addEventListener('focus', function () { was = [].slice.call(el.childNodes).map(function (n) { return n.cloneNode(true); }); });
-    el.addEventListener('blur', function () {
-      if (!was) return;
-      var before = was, old = before.map(function (n) { return n.textContent; }).join('');
-      was = null;
-      if (el.textContent === old) return;
-      words(el);
-      did(function () { el.replaceChildren.apply(el, before); });
+  // Edit: the text in hand (page.text), what's selected in it (page.sel, in characters), and its look.
+  var bar = $('demo-type'), font = $('demo-font');
+  function snap(el) { return [].slice.call(el.childNodes).map(function (n) { return n.cloneNode(true); }); }
+  function put(el, before) {
+    did(function () {
+      el.replaceChildren.apply(el, before);
+      if (el.was) el.was = snap(el);
+      typing();
     });
+  }
+  function commit(el) {
+    var before = el.was;
+    if (!before || el.textContent === before.map(function (n) { return n.textContent; }).join('')) return;
+    words(el);
+    put(el, before);
+    el.was = snap(el);
+  }
+  // The words the bar changes: the ones selected, or the whole text.
+  function chosen() {
+    var el = page.text, sel = page.sel, at = 0, all = [], some = [];
+    if (!el) return all;
+    [].forEach.call(el.childNodes, function (n) {
+      var end = at + n.textContent.length;
+      if (n.nodeType === 1 && n.classList.contains('w') && !n.classList.contains('gone')) {
+        all.push(n);
+        if (sel && sel[0] < sel[1] && sel[0] < end && sel[1] > at) some.push(n);
+      }
+      at = end;
+    });
+    return some.length ? some : all;
+  }
+  function look(w) {
+    var c = getComputedStyle(w);
+    return { size: Math.round(parseFloat(c.fontSize)), bold: +c.fontWeight >= 600, italic: c.fontStyle === 'italic', ink: c.color };
+  }
+  function typing() {
+    if (tool === 'edit' && !page.text) page.text = page.querySelector('.demo__title');
+    bar.hidden = tool !== 'edit';
+    texts.forEach(function (el) { el.classList.toggle('on', el === page.text); });
+    var w = chosen()[0];
+    if (bar.hidden || !w) return;
+    var now = look(w);
+    $('demo-size').textContent = now.size;
+    font.value = '';
+    [].forEach.call(font.options, function (o, i) { if (w.dataset.font === o.text) font.selectedIndex = i; });
+    bar.querySelectorAll('[data-style]').forEach(function (b) { b.setAttribute('aria-pressed', String(now[b.dataset.style])); });
+    bar.querySelectorAll('[data-ink]').forEach(function (b) { b.setAttribute('aria-pressed', String(getComputedStyle(b).color === now.ink)); });
+  }
+  function select(el, sel) {
+    var r = document.createRange(), at = 0, walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT), n;
+    r.selectNodeContents(el);
+    r.collapse(false);
+    var open = false;
+    while ((n = walk.nextNode())) {
+      if (!open && sel[0] <= at + n.length) { r.setStart(n, sel[0] - at); open = true; }
+      if (sel[1] <= at + n.length) { r.setEnd(n, sel[1] - at); break; }
+      at += n.length;
+    }
+    getSelection().removeAllRanges();
+    getSelection().addRange(r);
+  }
+  // One change to the look, taken back on its own. Typing goes on where it was.
+  function dress(change) {
+    var el = page.text, sel = page.sel;
+    if (!el) return;
+    commit(el);
+    var before = snap(el), list = chosen();
+    if (!list.length) return;
+    var first = look(list[0]);
+    list.forEach(function (w) { change(w, look(w), first); });
+    put(el, before);
+    if (document.activeElement === el) {
+      el.was = snap(el);
+      if (sel) select(el, sel);
+    }
+    page.sel = sel;
+    typing();
+  }
+  function style(name) {
+    dress(function (w, own, first) {
+      if (name === 'bold') w.style.fontWeight = first.bold ? 400 : 700;
+      else w.style.fontStyle = first.italic ? 'normal' : 'italic';
+    });
+  }
+  // The bar's buttons leave the selection alone.
+  bar.addEventListener('pointerdown', function (e) { if (e.target.closest('button')) e.preventDefault(); });
+  bar.addEventListener('mousedown', function (e) { if (e.target.closest('button')) e.preventDefault(); });
+  bar.addEventListener('click', function (e) {
+    var b = e.target.closest('button');
+    if (!b) return;
+    if (b.dataset.style) style(b.dataset.style);
+    else if (b.dataset.ink) dress(function (w) { w.style.color = b.dataset.ink; });
+    else dress(function (w, own) { w.style.fontSize = Math.min(60, Math.max(8, own.size + +b.dataset.size)) + 'px'; });
+  });
+  font.addEventListener('change', function () {
+    var to = font.options[font.selectedIndex];
+    dress(function (w) { w.style.fontFamily = to.value; w.dataset.font = to.value ? to.text : ''; });
+  });
+  document.addEventListener('selectionchange', function () {
+    var el = page.text, s = getSelection();
+    if (!el || document.activeElement !== el || !s.rangeCount || !el.contains(s.anchorNode) || !el.contains(s.focusNode)) return;
+    var r = s.getRangeAt(0), b = document.createRange();
+    b.selectNodeContents(el);
+    b.setEnd(r.startContainer, r.startOffset);
+    var from = b.toString().length;
+    page.sel = [from, from + r.toString().length];
+    typing();
+  });
+  texts.forEach(function (el) {
+    el.addEventListener('focus', function () {
+      if (page.text !== el) page.sel = null;
+      page.text = el;
+      el.was = snap(el);
+      typing();
+    });
+    el.addEventListener('blur', function () { commit(el); el.was = null; typing(); });
     el.addEventListener('paste', function (e) {
       e.preventDefault();
       document.execCommand('insertText', false, (e.clipboardData || { getData: function () { return ''; } }).getData('text/plain').replace(/\s+/g, ' '));
     });
-    el.addEventListener('keydown', function (e) { if (el.isContentEditable && (e.key === 'Enter' || e.key === 'Escape')) { e.preventDefault(); el.blur(); } });
+    el.addEventListener('keydown', function (e) {
+      if (!el.isContentEditable) return;
+      var key = e.key.toLowerCase();
+      if (key === 'enter' || key === 'escape') { e.preventDefault(); el.blur(); }
+      else if ((e.metaKey || e.ctrlKey) && 'biu'.indexOf(key) >= 0 && key.length === 1) {
+        e.preventDefault();
+        if (key !== 'u') style(key === 'b' ? 'bold' : 'italic');
+      }
+    });
   });
 
   // Show me: the tool in hand, used once.
@@ -178,6 +302,8 @@
       t.focus({ preventScroll: true });
       t.textContent = page.id === 'doc-lab' ? 'Lab 4: Amplifiers' : 'Camera loan form';
       t.blur();
+      page.sel = null;
+      dress(function (w) { w.style.color = '#b5610f'; w.style.fontStyle = 'italic'; });
     } else if (tool === 'note') note(page.clientWidth * .62, page.querySelector('h4').offsetTop + 6, 'Ask about this in class.');
     else {
       var sign = tool === 'sign';
@@ -207,6 +333,7 @@
     ink = page.querySelector('.demo__ink');
     box = page.querySelector('.demo__sign');
     done = page.done;
+    typing();
     undo.disabled = !done.length;
   }
   docs.forEach(function (b) { b.addEventListener('click', function () { front(b.dataset.doc); }); });
