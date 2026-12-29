@@ -2,7 +2,9 @@
 // for, answered from the repository's GitHub releases (vercel.json sends the path here).
 //   <artifact>/stable.json      the latest release's manifest (.github/release/manifests.sh)
 //   <artifact>/stable/<target>  that target's file; the install scripts as text
-//   files/<key>/<name>          a release's file: v<version> as the key, or the version in its name
+//   files/<key>/<name>          a release's file: v<version> as the key, or the version in its name; or a
+//                               text recognition model (MODELS), which the browser app gets from the site
+//                               itself (site/vercel.sh)
 // Nothing is trusted here: the apps check every file against checksums signed with the release key.
 import { createHash } from "node:crypto";
 
@@ -19,7 +21,12 @@ async function manifest(artifact) {
   return r.text();
 }
 
+// The release holding models/ocr/manifest.tsv's files, each named by the SHA-256 the apps ask for it by.
+const MODELS = "ocr-models-1.0.0";
+const MODEL = /^(arabic_)?PP-[A-Za-z0-9_.-]+\.(onnx|yml)$/;
+
 function file(key, name) {
+  if (MODEL.test(name)) return `${RELEASES}/download/${MODELS}/${name}`;
   const version = /^v(\d+\.\d+\.\d+)$/.exec(key)?.[1] ?? /-(\d+\.\d+\.\d+)-/.exec(name)?.[1];
   return version ? `${RELEASES}/download/v${version}/${name}` : `${RELEASES}/latest/download/${name}`;
 }
