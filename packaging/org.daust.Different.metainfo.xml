@@ -1,12 +1,12 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- Copyright 2026 DAUST -->
 <component type="desktop-application">
-  <id>Different</id>
+  <id>org.daust.Different</id>
   <metadata_license>CC0-1.0</metadata_license>
   <project_license>MIT OR Apache-2.0</project_license>
   <name>Different</name>
   <summary>Fast native PDF reader and editor</summary>
-  <developer id="Different">
+  <developer id="org.daust">
     <name>DAUST</name>
   </developer>
   <description>
@@ -21,7 +21,7 @@
     </ul>
     <p>The interface is translated into 15 languages.</p>
   </description>
-  <launchable type="desktop-id">Different.desktop</launchable>
+  <launchable type="desktop-id">org.daust.Different.desktop</launchable>
   <url type="homepage">https://different.utachi.website</url>
   <url type="bugtracker">https://github.com/utachicodes/different/issues</url>
   <url type="vcs-browser">https://github.com/utachicodes/different</url>
