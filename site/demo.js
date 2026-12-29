@@ -1,13 +1,15 @@
 // The home page's live demo (the app's tools on a sample page) and its phone screens. Nothing here is
 // sent or kept: it all happens in the page and goes with it.
 (function () {
-  var page = document.getElementById('demo-page');
-  if (!page) return;
+  var pages = [].slice.call(document.querySelectorAll('.demo__page'));
+  if (!pages.length) return;
+  // The document in front, its ink, its signature box and what can be undone in it.
+  var page = pages[0], ink, box, done;
   var $ = function (id) { return document.getElementById(id); };
   var calm = matchMedia('(prefers-reduced-motion: reduce)');
-  var ink = $('demo-ink'), box = $('demo-sign'), hint = $('demo-hint'), undo = $('demo-undo');
-  var tools = [].slice.call(document.querySelectorAll('.demo__bar [data-tool]'));
-  var done = [];
+  var hint = $('demo-hint'), undo = $('demo-undo');
+  var tools = [].slice.call(document.querySelectorAll('.demo__tools [data-tool]'));
+  pages.forEach(function (p) { p.done = []; });
   var tool = 'highlight';
 
   function did(back) { done.push(back); undo.disabled = false; }
@@ -30,12 +32,12 @@
       el.append(w);
     });
   }
-  var texts = [].slice.call(page.querySelectorAll('[data-text]'));
+  var texts = [].slice.call(document.querySelectorAll('.demo__page [data-text]'));
   texts.forEach(words);
 
   function pick(t) {
     tool = t;
-    page.dataset.tool = t;
+    pages.forEach(function (p) { p.dataset.tool = t; });
     tools.forEach(function (b) {
       var on = b.dataset.tool === t;
       b.setAttribute('aria-pressed', String(on));
@@ -66,8 +68,8 @@
 
   // Ink, in the page's own points.
   function point(e) {
-    var r = page.getBoundingClientRect();
-    return [e.clientX - r.left, e.clientY - r.top];
+    var r = page.getBoundingClientRect(), z = r.width / page.offsetWidth;
+    return [(e.clientX - r.left) / z, (e.clientY - r.top) / z];
   }
   function path(cls) {
     var p = document.createElementNS('http://www.w3.org/2000/svg', 'path');
@@ -93,7 +95,7 @@
   }
 
   var from = null, over = null, line = null, d = '';
-  page.addEventListener('pointerdown', function (e) {
+  function down(e) {
     if (e.button || e.target.closest('.demo__note')) return;
     if (tool === 'highlight' || tool === 'redact') {
       from = over = wordAt(e);
@@ -110,13 +112,13 @@
       var at = point(e);
       note(at[0], at[1]);
     }
-  });
+  }
   function between(a, b) {
     var all = [].slice.call(page.querySelectorAll('.w'));
     var i = all.indexOf(a), j = all.indexOf(b);
     return all.slice(Math.min(i, j), Math.max(i, j) + 1);
   }
-  page.addEventListener('pointermove', function (e) {
+  function move(e) {
     if (line) {
       var p = point(e);
       if (tool === 'sign') {
@@ -132,14 +134,18 @@
       page.querySelectorAll('.w.live').forEach(function (w) { w.classList.remove('live', 'hi'); });
       on.forEach(function (w) { if (!w.classList.contains('hi') && !w.classList.contains('gone')) w.classList.add('live', 'hi'); });
     }
-  });
+  }
   function end(e) {
     page.querySelectorAll('.w.live').forEach(function (w) { w.classList.remove('live', 'hi'); });
     if (from && e.type === 'pointerup') mark(between(from, over), tool === 'redact' ? 'gone' : 'hi');
     from = over = line = null;
   }
-  page.addEventListener('pointerup', end);
-  page.addEventListener('pointercancel', end);
+  pages.forEach(function (p) {
+    p.addEventListener('pointerdown', down);
+    p.addEventListener('pointermove', move);
+    p.addEventListener('pointerup', end);
+    p.addEventListener('pointercancel', end);
+  });
 
   // Edit: plain text, taken back whole.
   texts.forEach(function (el) {
@@ -164,14 +170,15 @@
   $('demo-show').addEventListener('click', function () {
     var example = page.querySelector('[data-example]'), secret = page.querySelector('[data-secret]');
     var list = function (el, a, b) { return [].slice.call(el.querySelectorAll('.w')).slice(a, b); };
-    if (tool === 'highlight') mark(list(example, 6, 15), 'hi');
-    else if (tool === 'redact') mark(list(secret, 6, 8), 'gone');
+    var lab = page.id === 'doc-lab';
+    if (tool === 'highlight') mark(lab ? list(example, 6, 15) : list(example, 14, 18), 'hi');
+    else if (tool === 'redact') mark(lab ? list(secret, 6, 8) : list(secret, 7, 9), 'gone');
     else if (tool === 'edit') {
-      var t = page.querySelector('h2');
+      var t = page.querySelector('.demo__title');
       t.focus({ preventScroll: true });
-      t.textContent = 'Lab 4: Amplifiers';
+      t.textContent = page.id === 'doc-lab' ? 'Lab 4: Amplifiers' : 'Camera loan form';
       t.blur();
-    } else if (tool === 'note') note(page.clientWidth * .62, page.querySelector('h3').offsetTop + 6, 'Ask about this in class.');
+    } else if (tool === 'note') note(page.clientWidth * .62, page.querySelector('h4').offsetTop + 6, 'Ask about this in class.');
     else {
       var sign = tool === 'sign';
       var p = path((sign ? 'sig' : '') + ' self');
@@ -185,6 +192,47 @@
       }
     }
   });
+
+  // The window: its documents' tabs, the home screen behind +, the sidebar and the zoom.
+  var docs = [].slice.call(document.querySelectorAll('[data-doc]'));
+  function front(id) {
+    var home = !id;
+    $('demo-home').hidden = !home;
+    $('demo-bar').hidden = $('demo-body').hidden = home;
+    $('demo-new').setAttribute('aria-pressed', String(home));
+    docs.forEach(function (b) { b.setAttribute('aria-pressed', String(b.dataset.doc === id)); });
+    if (home) return;
+    pages.forEach(function (p) { p.hidden = p.id !== id; });
+    page = $(id);
+    ink = page.querySelector('.demo__ink');
+    box = page.querySelector('.demo__sign');
+    done = page.done;
+    undo.disabled = !done.length;
+  }
+  docs.forEach(function (b) { b.addEventListener('click', function () { front(b.dataset.doc); }); });
+  $('demo-new').addEventListener('click', function () { front(''); });
+  [].forEach.call(document.querySelectorAll('[data-start]'), function (b) {
+    b.addEventListener('click', function () {
+      front(b.dataset.start === 'sign' ? 'doc-form' : 'doc-lab');
+      if (b.dataset.start) pick(b.dataset.start);
+    });
+  });
+  $('demo-side').addEventListener('click', function () {
+    var on = $('demo-body').dataset.side === 'off';
+    $('demo-body').dataset.side = on ? '' : 'off';
+    this.setAttribute('aria-pressed', String(on));
+  });
+  var zoom = 100;
+  function scale(by) {
+    zoom = Math.min(150, Math.max(70, zoom + by));
+    pages.forEach(function (p) { p.style.zoom = zoom / 100; });
+    $('demo-zoom').textContent = zoom + '%';
+    $('demo-out').disabled = zoom === 70;
+    $('demo-in').disabled = zoom === 150;
+  }
+  $('demo-in').addEventListener('click', function () { scale(10); });
+  $('demo-out').addEventListener('click', function () { scale(-10); });
+  front('doc-lab');
   pick('highlight');
 
   // The phone's screens: swiped, stepped, or turning by themselves until someone takes over.
