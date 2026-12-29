@@ -1,0 +1,70 @@
+# The Android app: compiled, its unit tests run, installed on an emulator and looked at. The APK (debug)
+# and the screens are kept with the run. Nothing is published.
+name: Android
+
+on:
+  push:
+    branches: [main, dev]
+    paths:
+      - "apps/android/**"
+      - ".github/workflows/android.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build and look
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+        with:
+          toolchain: stable
+      - run: rustup toolchain install
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4.9.1
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407 # v3.2.2
+        with:
+          packages: platform-tools
+      - run: sdkmanager "platforms;android-37.1" "build-tools;37.0.0" "ndk;30.0.16248370" > /dev/null
+      - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4.4.3
+      # First, so a mistake in the Kotlin shows in a few minutes rather than after the core's build.
+      - name: Compile the Kotlin
+        working-directory: apps/android
+        run: ./gradlew :app:compileDebugKotlin
+      - name: Unit tests
+        working-directory: apps/android
+        run: ./gradlew :app:testDebugUnitTest
+      - name: Build the app
+        working-directory: apps/android
+        run: |
+          ./gradlew :app:assembleDebug
+          mkdir -p "$RUNNER_TEMP/out"
+          cp app/build/outputs/apk/debug/*.apk "$RUNNER_TEMP/out/"
+      - name: Let the emulator use the hardware
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          arch: x86_64
+          profile: pixel_7
+          disable-animations: true
+          script: bash .github/release/android-screens.sh "$RUNNER_TEMP/out"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: android
+          path: ${{ runner.temp }}/out
