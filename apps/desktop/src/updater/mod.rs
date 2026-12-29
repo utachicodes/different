@@ -1,12 +1,11 @@
-//! The in-app updater, a client of DAUST's release service (https://utachicodes.github.io/release), ported
+//! The in-app updater, a client of DAUST's release service (https://different.utachi.website/release), ported
 //! from Hex's (`src/updater.rs`). One worker polls
 //! the channel's manifest (`<app>/desktop/<channel>.json`) 10 seconds after the first page is up,
 //! then hourly (the dev channel every 10 minutes) or on Check for updates, and decides with the
 //! protocol's client rules (`protocol.rs`). For an install that can replace itself it downloads the
 //! target (at once, or when the person picks Update now with automatic downloads off), checks its
-//! size and SHA-256 against the manifest and its signature (macOS: DAUST's notarized Developer
-//! ID; Linux: the release key's signature over the release's SHA256SUMS; Windows: DAUST's
-//! Authenticode signature on the release's setup), and stages it. It
+//! size and SHA-256 against the manifest and the release key's signature over the release's
+//! SHA256SUMS (and, once DAUST has certificates, the platform's code signature), and stages it. It
 //! installs when the person says (Install updates: when they quit or restart, when asked, or right
 //! away when nothing's unsaved), and never over unsaved work: the quit asks first. Checks go on while an update waits, so a newer release
 //! replaces it, and Restart to update checks once more before the app quits into it. Versions are
@@ -407,7 +406,6 @@ pub(crate) struct Fetch<'a> {
 
 impl Fetch<'_> {
     /// The current manifest of another of the app's artifacts on this channel, and its text.
-    #[cfg_attr(windows, allow(dead_code))]
     pub fn manifest(&self, artifact: &str) -> Result<(String, protocol::Manifest, String), String> {
         let url = manifest_url(artifact, self.channel);
         let text = transport::ManifestCache::default().fetch(&url, self.user_agent, self.dir, MANIFEST_TIMEOUT)?;
@@ -416,11 +414,32 @@ impl Fetch<'_> {
     }
 
     /// A target of `manifest` (at `url`), checked against its size and SHA-256.
-    #[cfg_attr(not(all(unix, not(target_os = "macos"))), allow(dead_code))]
     pub fn file(&self, url: &str, target: &protocol::Target) -> Result<PathBuf, String> {
         let at = protocol::resolve_url(url, &target.url).ok_or_else(|| format!("the URL {} is not usable", target.url))?;
         transport::download(&at, self.user_agent, target, self.dir, &|_| {}, self.canceled)
     }
+}
+
+/// Before an update is fetched: the release's `SHA256SUMS` (the CLI's manifest, the same release, publishes
+/// it) carries the release key's signature and names the file at `url`, which must be `name`, with the
+/// manifest's SHA-256. This is what says a download is DAUST's on every system; a platform's own code
+/// signature, where there is one, is checked on top.
+fn in_signed_sums(fetch: &Fetch, url: &str, target: &protocol::Target, version: &str, name: &str) -> Result<(), String> {
+    use reader_release::{cli, sums};
+    let got = url.rsplit('/').next().unwrap_or_default();
+    if got != name {
+        return Err(format!("the update {got} isn't {name}"));
+    }
+    let (cli_url, release, _) = fetch.manifest(cli::ARTIFACT)?;
+    // The CLI is published just after the app: until then its checksums aren't there.
+    if release.release.version != version {
+        return Err(format!("the checksums of {version} aren't published yet"));
+    }
+    let checksums = release.release.target("sha256sums").ok_or("the release has no SHA256SUMS")?;
+    let sig = release.release.target("sha256sums-sig").filter(|t| t.size == 64).ok_or("the release's SHA256SUMS isn't signed")?;
+    let checksums = std::fs::read(fetch.file(&cli_url, checksums)?).map_err(|e| e.to_string())?;
+    let sig = std::fs::read(fetch.file(&cli_url, sig)?).map_err(|e| e.to_string())?;
+    sums::signed(&sums::release_key().ok_or("the release key doesn't read")?, &checksums, &sig, name, &target.sha256)
 }
 
 fn check(shared: &Shared, cache: &mut transport::ManifestCache, staged: Option<&StagedUpdate>, restarting: bool, confirmed_switch: Option<&str>) -> Result<Phase, String> {

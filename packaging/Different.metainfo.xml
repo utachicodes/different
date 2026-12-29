@@ -22,16 +22,16 @@
     <p>The interface is translated into 15 languages.</p>
   </description>
   <launchable type="desktop-id">Different.desktop</launchable>
-  <url type="homepage">https://utachicodes.github.io/different</url>
+  <url type="homepage">https://different.utachi.website</url>
   <url type="bugtracker">https://github.com/utachicodes/different/issues</url>
   <url type="vcs-browser">https://github.com/utachicodes/different</url>
   <screenshots>
     <screenshot type="default">
-      <image>https://utachicodes.github.io/different/screenshots/different-main.png</image>
+      <image>https://different.utachi.website/screenshots/different-main.png</image>
       <caption>Reading and annotating a PDF in Different</caption>
     </screenshot>
     <screenshot>
-      <image>https://utachicodes.github.io/different/screenshots/different-edit.png</image>
+      <image>https://different.utachi.website/screenshots/different-edit.png</image>
       <caption>Editing text and filling forms</caption>
     </screenshot>
   </screenshots>
@@ -53,6 +53,61 @@
     <category>Viewer</category>
   </categories>
   <releases>
+    <release version="1.10.0" date="2026-12-29"/>
+    <release version="1.9.2" date="2026-12-29"/>
+    <release version="1.9.1" date="2026-12-29"/>
+    <release version="1.9.0" date="2026-12-29"/>
+    <release version="1.8.4" date="2026-12-29"/>
+    <release version="1.8.3" date="2026-12-28">
+      <url type="details">https://github.com/utachicodes/different/releases/tag/v1.8.3</url>
+      <description>
+        <ul>
+          <li>Composed overstruck accents with their base letters in LaTeX PDFs so accented words work across search, copy, export, and redaction.</li>
+          <li>Kept the centered toolbar stationary when Undo and Redo buttons appear or hide after edits.</li>
+        </ul>
+      </description>
+    </release>
+    <release version="1.8.2" date="2026-12-28">
+      <url type="details">https://github.com/utachicodes/different/releases/tag/v1.8.2</url>
+      <description>
+        <ul>
+          <li>Added an Expand all / Collapse all toggle to the outline sidebar and clarified the 3D auto-open setting across all 15 locales.</li>
+          <li>Added an optional Arrow key navigation setting for smooth Up/Down scrolling and Left/Right page turning.</li>
+          <li>Previewed signer details when placing a certificate signature, with inline validation feedback.</li>
+          <li>Kept right-hand lines on scanned pages in reading order across OCR and Markdown export.</li>
+        </ul>
+      </description>
+    </release>
+    <release version="1.8.1" date="2026-12-28">
+      <url type="details">https://github.com/utachicodes/different/releases/tag/v1.8.1</url>
+      <description>
+        <ul>
+          <li>Kept two-line right-hand blocks (such as location and dates beside job entries) with their rows in Markdown export.</li>
+        </ul>
+      </description>
+    </release>
+    <release version="1.8.0" date="2026-12-28">
+      <url type="details">https://github.com/utachicodes/different/releases/tag/v1.8.0</url>
+      <description>
+        <ul>
+          <li>Added manual System, Light, and Dark app appearance settings across desktop, web, iOS, and Android.</li>
+          <li>Added Follow app, Original, Sepia, Sage, Dark, and Custom page themes with contrast checks and one-click contrast improvement.</li>
+          <li>Kept image colours on dark pages by default while still adapting 1-bit stencils, Type 3 glyphs, and monochrome scans.</li>
+          <li>Added per-tab page appearance overrides with Use default, preset swatches, and quick jumps to Settings.</li>
+        </ul>
+      </description>
+    </release>
+    <release version="1.7.11" date="2026-12-28">
+      <url type="details">https://github.com/utachicodes/different/releases/tag/v1.7.11</url>
+      <description>
+        <ul>
+          <li>Prevented idle scanner status polls from starving Scan next page and hardened macOS AirScan session close and reopen handling.</li>
+          <li>Prevented overlapping merged table headers from failing XLSX export or dropping grouped headings in DOCX.</li>
+          <li>Kept unlabeled financial subtotals on separate rows instead of merging them into the preceding row in XLSX and JSON.</li>
+          <li>Preserved European thousands-dot integer values on single-page XLSX exports using document sampling, PDF language, and column scale.</li>
+        </ul>
+      </description>
+    </release>
     <release version="1.7.10" date="2026-12-28">
       <url type="details">https://github.com/utachicodes/different/releases/tag/v1.7.10</url>
       <description>
@@ -220,6 +275,6 @@
     </release>
   </releases>
   <custom>
-    <value key="x-privacy">https://utachicodes.github.io/different/privacy/</value>
+    <value key="x-privacy">https://different.utachi.website/privacy/</value>
   </custom>
 </component>

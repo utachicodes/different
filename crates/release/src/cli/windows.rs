@@ -5,7 +5,9 @@
 use std::path::Path;
 
 /// The organization (and common name) on the certificate Azure Artifact Signing issues to DAUST.
-pub const SIGNER: &str = "Dakar American University of Science and Technology";
+/// None yet: the release key's signature over the checksums (`sums`) alone says a download is DAUST's,
+/// as on Linux. Once set, every update must carry it too.
+pub const SIGNER: Option<&str> = None;
 
 /// Whether `file` carries a valid Authenticode signature whose signer's organization is `org`.
 /// Offline: no revocation check, nothing fetched.
@@ -60,8 +62,9 @@ mod tests {
     /// is refused, and so is Windows' own (signed in a catalog, not by DAUST).
     #[test]
     fn only_dausts_signature_passes() {
-        assert!(signed_by(&std::env::current_exe().unwrap(), SIGNER).is_err());
+        let org = SIGNER.unwrap_or("DAUST");
+        assert!(signed_by(&std::env::current_exe().unwrap(), org).is_err());
         let windows = std::path::PathBuf::from(std::env::var_os("SystemRoot").unwrap()).join(r"System32\WindowsPowerShell\v1.0\powershell.exe");
-        assert!(signed_by(&windows, SIGNER).is_err());
+        assert!(signed_by(&windows, org).is_err());
     }
 }

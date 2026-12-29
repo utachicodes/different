@@ -39,7 +39,7 @@ use std::sync::{Arc, Mutex};
 
 /// The interface's version: bumped when a call or a record changes, so an app can check the
 /// library it loaded is the one it was built against.
-pub const READER_ABI_VERSION: u32 = 52;
+pub const READER_ABI_VERSION: u32 = 55;
 
 /// Don't draw annotation appearances (form fields, stamps): a render flag.
 pub const READER_RENDER_NO_ANNOTATIONS: u32 = 1;
@@ -59,6 +59,53 @@ pub const READER_RENDERED_TRUNCATED: u32 = 1;
 pub const READER_RENDER_NO_NOTES: u32 = 8;
 /// Draw light text on dark paper for reading. A view-only render flag.
 pub const READER_RENDER_DARK_PAGES: u32 = 16;
+
+/// Document formats (reader_document_format).
+pub const READER_FORMAT_PDF: u32 = 0;
+pub const READER_FORMAT_EPUB: u32 = 1;
+pub const READER_FORMAT_DJVU: u32 = 2;
+pub const READER_FORMAT_OFD: u32 = 3;
+pub const READER_FORMAT_OTHER: u32 = 255;
+/// Built-in formats that settings can disable (reader_enabled_formats): PDF is always enabled.
+pub const READER_FORMAT_BIT_EPUB: u32 = 1 << 0;
+pub const READER_FORMAT_BIT_DJVU: u32 = 1 << 1;
+pub const READER_FORMAT_BIT_OFD: u32 = 1 << 2;
+/// Document capabilities (reader_document_capabilities): what its format can do.
+pub const READER_CAP_FIXED_PAGE: u64 = 1 << 0;
+pub const READER_CAP_REFLOWABLE: u64 = 1 << 1;
+pub const READER_CAP_EDITABLE: u64 = 1 << 2;
+pub const READER_CAP_TEXT: u64 = 1 << 3;
+pub const READER_CAP_OUTLINE: u64 = 1 << 4;
+pub const READER_CAP_LINKS: u64 = 1 << 5;
+pub const READER_CAP_FORMS: u64 = 1 << 6;
+pub const READER_CAP_LAYERS: u64 = 1 << 7;
+pub const READER_CAP_ANNOTATIONS: u64 = 1 << 8;
+pub const READER_CAP_SIGNATURES: u64 = 1 << 9;
+pub const READER_CAP_VISUAL_SEALS: u64 = 1 << 10;
+pub const READER_CAP_ATTACHMENTS: u64 = 1 << 11;
+pub const READER_CAP_MEDIA: u64 = 1 << 12;
+pub const READER_CAP_MODEL_3D: u64 = 1 << 13;
+pub const READER_CAP_SCRIPTS: u64 = 1 << 14;
+pub const READER_CAP_DISPLAY_LIST: u64 = 1 << 15;
+pub const READER_CAP_OCR_CANDIDATE: u64 = 1 << 16;
+pub const READER_CAP_CONVERT_TO_PDF: u64 = 1 << 17;
+pub const READER_CAP_SYNCTEX: u64 = 1 << 18;
+
+/// Page theme bits: bits 0..3 select the kind (0 original, 1 dark, 2 sepia, 3 sage,
+/// 4 custom), bit 3 inverts images on dark themes, bits 8..32 hold custom paper as
+/// 0xRRGGBB, and bits 32..56 hold custom ink as 0xRRGGBB. Original: white paper,
+/// black ink.
+pub const READER_PAGE_THEME_ORIGINAL: u64 = 0;
+/// Dark paper and light ink, colour images kept: kind 1.
+pub const READER_PAGE_THEME_DARK: u64 = 1;
+/// Warm sepia paper and ink: kind 2.
+pub const READER_PAGE_THEME_SEPIA: u64 = 2;
+/// Soft green paper and ink: kind 3.
+pub const READER_PAGE_THEME_SAGE: u64 = 3;
+/// Custom paper and ink, from bits 8..32 and bits 32..56: kind 4.
+pub const READER_PAGE_THEME_CUSTOM: u64 = 4;
+/// Bit 3: on dark themes, invert raster image lightness while keeping hue.
+pub const READER_PAGE_THEME_INVERT_IMAGES: u64 = 8;
 /// Every pixel of the tile is the same (blank paper, a margin): its colour is the first pixel's,
 /// so an app can show that colour and let go of the pixels. A flag a render reports.
 pub const READER_RENDERED_SOLID: u32 = 2;
@@ -123,6 +170,12 @@ pub enum ReaderStatus {
     /// Not saved into the document's file: it's gone (moved, renamed or deleted;
     /// READER_FIT_MISSING). Nothing was written: offer Save As.
     Gone = 15,
+    /// The document is protected by digital rights management.
+    DrmProtected = 16,
+    /// The document's format was recognised but its bytes are invalid.
+    InvalidDocument = 17,
+    /// Support for the document's format is turned off in settings.
+    FormatDisabled = 18,
 }
 
 /// Selection granularities: a caret between characters, a word, a line.
@@ -526,6 +579,9 @@ impl From<reader_core::Error> for Fail {
             // broken one.
             ErrorKind::Limit => ReaderStatus::Limit,
             ErrorKind::Changed => ReaderStatus::Changed,
+            ErrorKind::DrmProtected => ReaderStatus::DrmProtected,
+            ErrorKind::InvalidDocument => ReaderStatus::InvalidDocument,
+            ErrorKind::FormatDisabled => ReaderStatus::FormatDisabled,
         };
         Fail(s, e.message)
     }
@@ -693,6 +749,61 @@ pub unsafe extern "C" fn reader_close(document: *mut ReaderDocument) {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn reader_page_count(document: *const ReaderDocument) -> u32 {
     get(0, || unsafe { doc(document) }.map_or(0, |d| d.page_count() as u32))
+}
+
+/// The document's format (READER_FORMAT_*): READER_FORMAT_PDF for null.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reader_document_format(document: *const ReaderDocument) -> u32 {
+    get(READER_FORMAT_PDF, || unsafe { doc(document) }.map_or(READER_FORMAT_PDF, |d| d.format().ffi_code()))
+}
+
+/// The document's capability bits (READER_CAP_*): 0 for null.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reader_document_capabilities(document: *const ReaderDocument) -> u64 {
+    get(0, || unsafe { doc(document) }.map_or(0, |d| u64::from(d.capabilities().bits())))
+}
+
+/// Whether the document accepts an edit session: false for null.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reader_document_is_editable(document: *const ReaderDocument) -> bool {
+    get(false, || unsafe { doc(document) }.is_ok_and(|d| d.is_editable()))
+}
+
+/// The document's format name (e.g. "EPUB", "PDF"), UTF-8: written into `buf` up to
+/// `capacity` bytes; the whole length in bytes is returned (0 for null), so a caller can ask
+/// again with room enough.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reader_document_format_name(document: *const ReaderDocument, buf: *mut u8, capacity: usize) -> usize {
+    get(0, || {
+        let Ok(d) = (unsafe { doc(document) }) else { return 0 };
+        let s = reader_core::FormatRegistry::global().display_name(d.format());
+        if !buf.is_null() && capacity > 0 {
+            let n = s.len().min(capacity);
+            if n > 0 {
+                // SAFETY: `capacity` writable bytes at `buf`, the caller's.
+                unsafe { std::ptr::copy_nonoverlapping(s.as_ptr(), buf, n) };
+            }
+        }
+        s.len()
+    })
+}
+
+/// Which built-in formats may open (READER_FORMAT_BIT_*); set before opening.
+#[unsafe(no_mangle)]
+pub extern "C" fn reader_set_enabled_formats(mask: u32) {
+    get((), || reader_core::FormatRegistry::global().set_enabled_mask(mask))
+}
+
+/// The enabled built-in format bits (READER_FORMAT_BIT_*).
+#[unsafe(no_mangle)]
+pub extern "C" fn reader_enabled_formats() -> u32 {
+    get(0, || reader_core::FormatRegistry::global().enabled_mask())
+}
+
+/// The registered built-in format bits (READER_FORMAT_BIT_*).
+#[unsafe(no_mangle)]
+pub extern "C" fn reader_registered_formats() -> u32 {
+    get(0, || reader_core::FormatRegistry::global().registered_mask())
 }
 
 /// What reading the file needed repairing: the kind (READER_REPAIR_*) and how much (objects found
@@ -971,7 +1082,31 @@ pub unsafe extern "C" fn reader_render(
     flags: u32,
     rendered: *mut u32,
 ) -> ReaderStatus {
-    unsafe { render_tile(document, page, scale, [x, y, width, height], pixels, stride, capacity, cancel, flags, None, rendered) }
+    unsafe { render_tile(document, page, scale, [x, y, width, height], pixels, stride, capacity, cancel, flags, PageTheme::from_dark(flags & READER_RENDER_DARK_PAGES != 0), None, rendered) }
+}
+
+/// Render a tile as reader_render does, with the page appearance given as READER_PAGE_THEME_*
+/// bits (see reader_page_theme_paper): PageTheme::from_bits(theme) is the single source of truth,
+/// so READER_RENDER_DARK_PAGES in `flags` is ignored.
+#[allow(clippy::too_many_arguments)]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reader_render_themed(
+    document: *const ReaderDocument,
+    page: u32,
+    scale: f32,
+    x: u32,
+    y: u32,
+    width: u32,
+    height: u32,
+    pixels: *mut u8,
+    stride: usize,
+    capacity: usize,
+    cancel: *const ReaderCancel,
+    flags: u32,
+    theme: u64,
+    rendered: *mut u32,
+) -> ReaderStatus {
+    unsafe { render_tile(document, page, scale, [x, y, width, height], pixels, stride, capacity, cancel, flags, PageTheme::from_bits(theme), None, rendered) }
 }
 
 /// Render a tile as reader_render does, with the annotation at place `hidden` of the page's
@@ -994,7 +1129,75 @@ pub unsafe extern "C" fn reader_render_hiding(
     hidden: u32,
     rendered: *mut u32,
 ) -> ReaderStatus {
-    unsafe { render_tile(document, page, scale, [x, y, width, height], pixels, stride, capacity, cancel, flags, Some(hidden as usize), rendered) }
+    unsafe { render_tile(document, page, scale, [x, y, width, height], pixels, stride, capacity, cancel, flags, PageTheme::from_dark(flags & READER_RENDER_DARK_PAGES != 0), Some(hidden as usize), rendered) }
+}
+
+/// Render a tile as reader_render_hiding does, with the page appearance given as
+/// READER_PAGE_THEME_* bits: PageTheme::from_bits(theme) is the single source of truth, so
+/// READER_RENDER_DARK_PAGES in `flags` is ignored.
+#[allow(clippy::too_many_arguments)]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reader_render_hiding_themed(
+    document: *const ReaderDocument,
+    page: u32,
+    scale: f32,
+    x: u32,
+    y: u32,
+    width: u32,
+    height: u32,
+    pixels: *mut u8,
+    stride: usize,
+    capacity: usize,
+    cancel: *const ReaderCancel,
+    flags: u32,
+    theme: u64,
+    hidden: u32,
+    rendered: *mut u32,
+) -> ReaderStatus {
+    unsafe { render_tile(document, page, scale, [x, y, width, height], pixels, stride, capacity, cancel, flags, PageTheme::from_bits(theme), Some(hidden as usize), rendered) }
+}
+
+/// A theme's paper as 0x00RRGGBB, decoded from READER_PAGE_THEME_* bits.
+#[unsafe(no_mangle)]
+pub extern "C" fn reader_page_theme_paper(theme: u64) -> u32 {
+    rgb(PageTheme::from_bits(theme).paper())
+}
+
+/// A theme's ink as 0x00RRGGBB, decoded from READER_PAGE_THEME_* bits.
+#[unsafe(no_mangle)]
+pub extern "C" fn reader_page_theme_ink(theme: u64) -> u32 {
+    rgb(PageTheme::from_bits(theme).ink_color())
+}
+
+/// 1 when the theme has dark paper, else 0: READER_PAGE_THEME_* bits.
+#[unsafe(no_mangle)]
+pub extern "C" fn reader_page_theme_is_dark(theme: u64) -> u32 {
+    u32::from(PageTheme::from_bits(theme).is_dark())
+}
+
+/// The WCAG 2.1 contrast ratio between two 0x00RRGGBB colours.
+#[unsafe(no_mangle)]
+pub extern "C" fn reader_page_theme_contrast(paper_rgb: u32, ink_rgb: u32) -> f32 {
+    reader_core::contrast_ratio(rgb_parts(paper_rgb), rgb_parts(ink_rgb))
+}
+
+/// The ink colour (0x00RRGGBB) closest to `ink_rgb` that reads on `paper_rgb`: OKLab hue and chroma
+/// are kept while contrast is raised to at least 7:1 where possible.
+#[unsafe(no_mangle)]
+pub extern "C" fn reader_page_theme_improve_ink(paper_rgb: u32, ink_rgb: u32) -> u32 {
+    rgb3(reader_core::improve_ink_contrast(rgb_parts(paper_rgb), rgb_parts(ink_rgb)))
+}
+
+fn rgb([r, g, b, _]: [u8; 4]) -> u32 {
+    (u32::from(r) << 16) | (u32::from(g) << 8) | u32::from(b)
+}
+
+fn rgb3([r, g, b]: [u8; 3]) -> u32 {
+    (u32::from(r) << 16) | (u32::from(g) << 8) | u32::from(b)
+}
+
+fn rgb_parts(v: u32) -> [u8; 3] {
+    [(v >> 16) as u8, (v >> 8) as u8, v as u8]
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1008,6 +1211,7 @@ unsafe fn render_tile(
     capacity: usize,
     cancel: *const ReaderCancel,
     flags: u32,
+    theme: PageTheme,
     hidden: Option<usize>,
     rendered: *mut u32,
 ) -> ReaderStatus {
@@ -1020,7 +1224,7 @@ unsafe fn render_tile(
         let fmt = format(flags)?;
         let px = unsafe { buffer(pixels, stride, capacity, width, height) }?;
         let req = RenderRequest {
-            theme: PageTheme::from_dark(flags & READER_RENDER_DARK_PAGES != 0),
+            theme,
             region: Some(PixelRect::new(x, y, width, height)),
             annotations: flags & READER_RENDER_NO_ANNOTATIONS == 0,
             no_zoom: flags & READER_RENDER_NO_NOTES == 0,
@@ -2110,12 +2314,14 @@ fn png_file(width: u32, height: u32, channels: u8, data: &[u8]) -> Result<Vec<u8
 
 /// reader_export's formats: Markdown (CommonMark with GFM tables and footnotes, figures left out),
 /// plain text (a paragraph a line), Word (.docx: Word's own heading styles, lists, tables,
-/// footnotes, links, figures drawn from the page), and Excel (.xlsx: a sheet per table, numbers as
-/// numbers; with no tables, the paragraphs).
+/// footnotes, links, figures drawn from the page), Excel (.xlsx: a sheet per table, numbers as
+/// numbers; with no tables, the paragraphs), and PDF (a PDF copy; other formats as page images
+/// with a text layer).
 pub const READER_EXPORT_MARKDOWN: u32 = 0;
 pub const READER_EXPORT_TEXT: u32 = 1;
 pub const READER_EXPORT_DOCX: u32 = 2;
 pub const READER_EXPORT_XLSX: u32 = 3;
+pub const READER_EXPORT_PDF: u32 = 4;
 
 /// What an export wrote: the pages exported, the tables found (none: an Excel file holds the
 /// paragraphs, so say "No tables found"), blocks by kind, images written and characters written.
@@ -2143,26 +2349,33 @@ pub unsafe extern "C" fn reader_export(document: *const ReaderDocument, format: 
     call(|| unsafe {
         let d = document.as_ref().ok_or_else(|| bad("no document"))?;
         let format = match format {
-            READER_EXPORT_MARKDOWN => reader_export::Format::Markdown,
-            READER_EXPORT_TEXT => reader_export::Format::Text,
-            READER_EXPORT_DOCX => reader_export::Format::Docx,
-            READER_EXPORT_XLSX => reader_export::Format::Xlsx,
-            _ => return Err(bad("format: READER_EXPORT_MARKDOWN, _TEXT, _DOCX or _XLSX")),
+            READER_EXPORT_PDF => None,
+            READER_EXPORT_MARKDOWN => Some(reader_export::Format::Markdown),
+            READER_EXPORT_TEXT => Some(reader_export::Format::Text),
+            READER_EXPORT_DOCX => Some(reader_export::Format::Docx),
+            READER_EXPORT_XLSX => Some(reader_export::Format::Xlsx),
+            _ => return Err(bad("format: READER_EXPORT_MARKDOWN, _TEXT, _DOCX, _XLSX or _PDF")),
         };
-        let mut f = edit::dup(fd)?;
-        let pages: Vec<usize> = (0..d.doc.page_count()).collect();
-        let mut out = Vec::new();
+        let f = edit::dup(fd)?;
+        let mut out = std::io::BufWriter::new(f);
         let cancel = token(cancel);
-        let r = reader_export::export(&d.doc, &pages, &reader_export::Options { format, ..Default::default() }, None, &cancel, &mut out)?;
-        // Cancelled while the file was made: not written, and said so.
+        let filled = if let Some(format) = format {
+            let pages: Vec<usize> = (0..d.doc.page_count()).collect();
+            let r = reader_export::export(&d.doc, &pages, &reader_export::Options { format, ..Default::default() }, None, &cancel, &mut out)?;
+            let n = |v: usize| v.min(u32::MAX as usize) as u32;
+            let b = &r.blocks;
+            ReaderExportReport { pages: n(r.pages.len()), tables: n(r.tables.len()), headings: n(b.headings), paragraphs: n(b.paragraphs), lists: n(b.lists), figures: n(b.figures), footnotes: n(b.footnotes), images: n(r.images.len()), chars: r.chars as u64 }
+        } else {
+            let r = reader_ops::convert::to_pdf_writer(&d.doc, &reader_ops::convert::ConvertOptions::default(), &cancel, &mut out)?;
+            ReaderExportReport { pages: r.pages.min(u32::MAX as usize) as u32, ..Default::default() }
+        };
+        std::io::Write::flush(&mut out).map_err(|e| Fail(ReaderStatus::Io, format!("file descriptor {fd}: {e}")))?;
+        // Cancelled while the file was made: said so (the caller removes its new file).
         if cancel.is_cancelled() {
             return Err(reader_core::Error::cancelled().into());
         }
-        std::io::Write::write_all(&mut f, &out).map_err(|e| Fail(ReaderStatus::Io, format!("file descriptor {fd}: {e}")))?;
         if let Some(o) = report.as_mut() {
-            let n = |v: usize| v.min(u32::MAX as usize) as u32;
-            let b = &r.blocks;
-            *o = ReaderExportReport { pages: n(r.pages.len()), tables: n(r.tables.len()), headings: n(b.headings), paragraphs: n(b.paragraphs), lists: n(b.lists), figures: n(b.figures), footnotes: n(b.footnotes), images: n(r.images.len()), chars: r.chars as u64 };
+            *o = filled;
         }
         Ok(())
     })

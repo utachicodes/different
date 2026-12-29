@@ -40,8 +40,22 @@ const KNOWN: &[(&str, Kind)] = &[
     ("version", Kind::Integer),
     ("language", Kind::Text),
     ("theme-color", Kind::Text),
+    // `light` or `dark`; unset, the system's (src/appearance.rs).
+    ("appearance", Kind::Text),
+    // Default page appearance: `follow-app`, `sepia`, `sage`, `dark` or `custom`; unset,
+    // `original`.
+    ("page-theme", Kind::Text),
+    // Legacy fallback only: `page-theme` replaces it, and saving that clears this switch.
     ("dark-pages", Kind::Switch),
+    // Custom page colours (`#RRGGBB`), omitted when equal to the defaults.
+    ("page-paper", Kind::Text),
+    ("page-ink", Kind::Text),
+    // Off: colour images invert on dark pages too. Omitted when on (the default).
+    ("preserve-images", Kind::Switch),
     ("show-notes", Kind::Switch),
+    // Off by default: checks EU qualified signatures and seals against the downloaded EU Trusted
+    // List (signatures.rs).
+    ("signatures.eutl", Kind::Switch),
     ("print.auto-orientation", Kind::Switch),
     ("scripts", Kind::Switch),
     ("media", Kind::Switch),
@@ -58,6 +72,8 @@ const KNOWN: &[(&str, Kind)] = &[
     // On by default: notched mouse-wheel steps glide into place; off, each step lands at once
     // (app.rs, viewer.rs).
     ("smooth-scroll", Kind::Switch),
+    // Off by default: on, Up and Down glide and Left and Right turn the page (app.rs, commands.rs).
+    ("arrow-key-navigation", Kind::Switch),
     // Off by default: a file is written only when the person saves it, unless they switch this
     // on (src/edit/autosave.rs).
     ("auto-save", Kind::Switch),
@@ -86,6 +102,11 @@ const KNOWN: &[(&str, Kind)] = &[
     ("synctex.editor", Kind::Text),
     ("synctex.editor-program", Kind::Text),
     ("synctex.editor-args", Kind::List),
+    // Built-in format plugins, on unless turned off (config::apply_formats). Plugin formats
+    // register their own `formats.<id>` switch, checked in `kind_of`.
+    ("formats.epub", Kind::Switch),
+    ("formats.djvu", Kind::Switch),
+    ("formats.ofd", Kind::Switch),
 ];
 
 #[derive(Clone, Copy, PartialEq)]
@@ -168,6 +189,7 @@ thread_local! {
 
 #[cfg(test)]
 pub fn with_test<R>(text: &str, f: impl FnOnce() -> R) -> R {
+    crate::appearance::reset_for_test();
     let doc = parse(text).expect("valid test config");
     let prev = TEST_CONFIG.with(|cell| cell.borrow_mut().replace(Config { doc, broken: None, stamp: None }));
     let res = f();
@@ -190,6 +212,21 @@ fn item<'a>(doc: &'a DocumentMut, key: &str) -> Option<&'a Item> {
 
 fn value<T>(key: &str, f: impl FnOnce(&Value) -> Option<T>) -> Option<T> {
     with(|c| item(&c.doc, key).and_then(Item::as_value).and_then(f))
+}
+
+/// Apply each built-in format plugin's `formats.<id>` switch (on unless set off).
+pub fn apply_formats() {
+    let registry = reader_core::FormatRegistry::global();
+    for meta in registry.all_meta() {
+        let on = switch(&format!("formats.{}", meta.settings_id)).unwrap_or(true);
+        registry.set_enabled(meta.id, on);
+    }
+}
+
+/// Turn a built-in format's support on or off, saved at once so it survives a restart.
+pub fn set_format_enabled(id: reader_core::FormatId, settings_id: &str, enabled: bool) {
+    set(&format!("formats.{settings_id}"), (!enabled).then_some(false));
+    reader_core::FormatRegistry::global().set_enabled(id, enabled);
 }
 
 pub fn string(key: &str) -> Option<String> {
@@ -227,6 +264,26 @@ pub fn set(key: &str, v: Option<impl Into<Value>>) {
     }
     let Ok(mut c) = config().write() else { return };
     apply_set(&mut c.doc, key, v.map(Into::into));
+    save(&mut c);
+}
+
+/// Sets several keys and saves the file once (omitting a key removes it).
+pub fn set_many(entries: &[(&str, Option<Value>)]) {
+    #[cfg(test)]
+    if TEST_CONFIG.with(|cell| cell.borrow().is_some()) {
+        TEST_CONFIG.with(|cell| {
+            if let Some(c) = cell.borrow_mut().as_mut() {
+                for (key, v) in entries {
+                    apply_set(&mut c.doc, key, v.clone());
+                }
+            }
+        });
+        return;
+    }
+    let Ok(mut c) = config().write() else { return };
+    for (key, v) in entries {
+        apply_set(&mut c.doc, key, v.clone());
+    }
     save(&mut c);
 }
 
@@ -306,6 +363,7 @@ pub fn reload() -> bool {
     } else {
         tracing::info!("stored settings changed, read again");
     }
+    apply_formats();
     true
 }
 
@@ -314,6 +372,7 @@ pub fn import(text: &str) -> Result<(), String> {
     let doc = parse(text)?;
     let stamp = crate::store::config_import(text)?;
     *config().write().unwrap_or_else(|e| e.into_inner()) = Config { doc, broken: None, stamp };
+    apply_formats();
     Ok(())
 }
 
@@ -352,7 +411,7 @@ pub fn problems() -> Vec<String> {
             if key == "shortcuts" || key.starts_with("shortcuts.") {
                 return;
             }
-            let Some(&(_, kind)) = KNOWN.iter().find(|(k, _)| *k == key) else {
+            let Some(kind) = known_kind(&key) else {
                 // A table of known settings ("reading") is looked into, not reported.
                 if !(it.is_table_like() && KNOWN.iter().any(|(k, _)| k.starts_with(&format!("{key}.")))) {
                     out.push(t::settings_file_unknown(key.as_str()));
@@ -377,6 +436,15 @@ pub fn problems() -> Vec<String> {
         });
         out
     })
+}
+
+/// The value a key holds: a fixed entry in `KNOWN`, or a registered format plugin's switch.
+fn known_kind(key: &str) -> Option<Kind> {
+    if let Some(&(_, kind)) = KNOWN.iter().find(|(k, _)| *k == key) {
+        return Some(kind);
+    }
+    let id = key.strip_prefix("formats.")?;
+    (!id.contains('.') && reader_core::FormatRegistry::global().find_by_settings_id(id).is_some()).then_some(Kind::Switch)
 }
 
 /// Every entry under `t` by dotted key, a table before what's in it.

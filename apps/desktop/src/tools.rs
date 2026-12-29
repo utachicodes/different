@@ -1,6 +1,5 @@
 //! The toolbar's tool group, between the page number and the layout: the tools as labelled
-//! buttons (Highlight ▾, Note, Draw ▾, Edit text, Add text ▾, Sign ▾, Stamp ▾ by default), the ▾
-//! menus beside five of them, the ⋯ menu after Find (Insert after page n, Pages, Add, Document, then Customize toolbar…,
+//! buttons with optional split menus, the ⋯ menu after Find (Insert after page n, Pages, Add, Document, then Customize toolbar…,
 //! Settings… and All commands…; first in it All tools…, toolbox.rs), and customising the group: Customize toolbar… (⋯, View, a right-click on the
 //! toolbar) shows a grid of every tool to drag into the group, out of it or along it, or click to
 //! add, with Reset to default. Only the group changes; the ends stay. Each tool is a command with a tool id in the
@@ -13,14 +12,15 @@ use crate::app::App;
 use crate::edit::markup::{self, Tool};
 use crate::commands::{self, Command};
 use crate::plugins::{self, Hook};
-use rune::{Drag, El, Icon, Live, Phase, PointerPress, Tx, col, el, row, text};
-use rune_kit::{Button, ButtonVariant, Checkbox, ControlSize, IconButton, IconButtonVariant, Kit, Menu, MenuItem, Placement, ScrollBar};
+use reader_core::PagePreset;
+use rune::{Color, Drag, El, Icon, Live, Phase, PointerPress, Tx, col, el, row, text};
+use rune_kit::{Button, ButtonVariant, Checkbox, ControlSize, IconButton, IconButtonVariant, Kit, Menu, MenuEntry, MenuItem, Placement, ScrollBar};
 use rune_theme_opencode::icons as ic;
 
 /// The group by default: the most-used marks, changing the page's own text beside adding a text
 /// box (with only Add text in view, people took it for the way to change text and found none),
 /// then signing.
-pub const DEFAULT: &[&str] = &["highlight", "note", "draw", "edit-text", "text-box", "sign", "stamps"];
+pub const DEFAULT: &[&str] = &["highlight", "underline", "strike-through", "note", "draw", "edit-text", "text-box", "sign", "stamps"];
 
 /// The theme has the clockwise turn only; this is its mirror.
 pub static ROTATE_LEFT: Icon = Icon { name: "rotate-counterclockwise", view: 16.0, body: r#"<g transform="matrix(-1 0 0 1 16 0)"><path d="M14.1992 8C14.1992 9.18669 13.8473 10.3467 13.188 11.3334C12.5288 12.3201 11.5917 13.0892 10.4953 13.5433C9.39897 13.9974 8.19257 14.1162 7.02868 13.8847C5.86479 13.6532 4.7957 13.0818 3.95658 12.2426C3.11747 11.4035 2.54602 10.3344 2.31451 9.17054C2.083 8.00666 2.20182 6.80026 2.65594 5.7039C3.11007 4.60754 3.87911 3.67047 4.8658 3.01118C5.85249 2.35189 7.01253 2 8.19922 2C9.87922 2 11.4859 2.66667 12.6926 3.82667L14.1992 5.33333M10.866 5.33333L14.1992 5.33333L14.1993 2" stroke="currentColor" stroke-linecap="square" stroke-linejoin="round"/></g>"# };
@@ -87,6 +87,13 @@ fn items(s: &App) -> Vec<&'static Command> {
     own.unwrap_or_else(|| DEFAULT.to_vec()).into_iter().filter_map(commands::tool).collect()
 }
 
+/// The group's tools as the live toolbar shows them: on a read-only document the dead edit
+/// tools are left out. The customizer keeps the full list (`items`) so saving never drops them.
+fn visible_items(s: &App) -> Vec<&'static Command> {
+    let read_only = s.tab().and_then(|t| t.doc.as_ref()).is_some_and(|d| !d.is_editable());
+    items(s).into_iter().filter(|c| !read_only || c.is_enabled(s)).collect()
+}
+
 fn icon_metrics(k: &Kit) -> rune_kit::IconButtonMetrics {
     k.metrics.icon_button.unwrap_or_else(|| rune_kit::IconButtonMetrics::kit(k)).get(ControlSize::Large)
 }
@@ -104,36 +111,58 @@ fn icon_step(k: &Kit) -> f32 {
     icon_side(k) + 2.0
 }
 
-/// Width of a tool's ▾ trigger: square at the default size, and 32 pt wide when large icons are on
-/// so the chevron stays grouped beside its tool instead of adding extra horizontal gap.
-fn arrow_w(k: &Kit) -> f32 {
-    let side = icon_metrics(k).size;
-    if side > BUTTON { 32.0 } else { side }
+const TOOL_GAP: f32 = 4.0;
+const TOOL_PAD: f32 = 6.0;
+const SEAM_PAD: f32 = 4.0;
+
+#[derive(Clone, Copy)]
+enum Split {
+    Mark(Tool),
+    Draw,
+    TextBox,
+    Sign,
+    Stamp,
 }
 
-/// The toolbar's ends and a tool's button with and without its words, as wide as they draw (each
-/// icon button plus its 2 pt gap; a labelled one its words in its type, its padding and icon):
-/// what fits is worked out from these without reading the layout back. The group sits centered in
-/// the open space between the two ends (`chrome::toolbar`).
+fn split(id: &str) -> Option<Split> {
+    Some(match id {
+        "highlight" => Split::Mark(Tool::Highlight),
+        "underline" => Split::Mark(Tool::Underline),
+        "strike-through" => Split::Mark(Tool::StrikeOut),
+        "draw" => Split::Draw,
+        "text-box" => Split::TextBox,
+        "sign" => Split::Sign,
+        "stamps" => Split::Stamp,
+        _ => return None,
+    })
+}
+
+const ARROW_W: f32 = 16.0;
+
+/// Give the page and zoom numbers the same inset as the icons beside them. The full text
+/// button inset would push Draw out of a 900 pt window with Large icons.
+pub const NUMBER_PAD: f32 = 6.0;
+
+/// The pair takes exactly the two targets' widths. Only the gaps *between* tools cost extra.
 fn tool_w(k: &Kit, e: &Command, labels: bool) -> f32 {
-    let bm = btn_metrics(k);
-    // Highlight, Draw, Add text, Sign and Stamp have a ▾ beside them, their words 4 from it rather
-    // than `bm.padding_x` (`tool_button`).
-    let arrow = if matches!(e.tool, Some(("highlight" | "draw" | "text-box" | "sign" | "stamps", _))) {
-        let aw = arrow_w(k);
-        if labels { (aw - (bm.padding_x - 4.0)).max(0.0) } else { aw }
+    let pair = split(e.id()).is_some();
+    let main = if labels {
+        let end = if pair { SEAM_PAD } else { TOOL_PAD };
+        button_content_w(k, label(e)) + TOOL_PAD + end
     } else {
-        0.0
+        icon_side(k)
     };
-    arrow + if labels { button_w(k, label(e), true) + 2.0 } else { icon_step(k) }
+    main + if pair { ARROW_W } else { 0.0 }
 }
 
 /// A large ghost button's width with these words (rune-kit's `Button`): the words in the
 /// interface's type, its padding, and its icon and the gap after it.
-fn button_w(k: &Kit, words: &str, icon: bool) -> f32 {
-    let m = btn_metrics(k);
-    let words = rune::text::measure(words, &[], k.ty.ui.features(crate::chrome::TNUM), None).0.ceil();
-    words + 2.0 * m.padding_x + if icon { m.icon + 6.0 } else { 0.0 }
+fn button_w(k: &Kit, words: &str) -> f32 {
+    button_content_w(k, words) + 2.0 * btn_metrics(k).padding_x
+}
+
+fn button_content_w(k: &Kit, words: &str) -> f32 {
+    rune::text::measure(words, &[], k.ty.ui, None).0 + btn_metrics(k).icon + 6.0
 }
 
 /// The toolbar's ends with the group's words or without. The left holds the sidebar, page,
@@ -156,24 +185,25 @@ fn ends_as(s: &App, k: &Kit, labels: bool, narrow: bool, zoom: f32) -> (f32, f32
     let step = icon_step(k);
     let read = match (narrow, labels) {
         (true, _) => 0.0,
-        (false, true) => button_w(k, t::reading_read(), true) + 2.0,
+        (false, true) => button_w(k, t::reading_read()) + 2.0,
         (false, false) => step,
     };
     let signatures = if cfg!(feature = "fs") && s.tab().is_some_and(|t| t.edit.signed) { step } else { 0.0 };
-    // Undo and Redo, outside Reading mode: their room is kept while they're hidden, so the
-    // first edit doesn't change what fits (`chrome::toolbar`).
+    // Undo and Redo, outside Reading mode: they live in the left flex spacer, and reserving their
+    // width in `fit` ensures the first edit doesn't change which tools fit (`chrome::toolbar`).
     let history = if s.tab().is_some_and(|t| t.reading.on) { 0.0 } else { 2.0 * step };
-    let lead = 6.0 + step + button_w(k, &format!("{n} / {n}"), false) + 2.0 + signatures + read + history;
+    let number = |words: &str| rune::text::measure(words, &[], k.ty.ui.features(crate::chrome::TNUM), None).0 + 2.0 * NUMBER_PAD;
+    let lead = 6.0 + step + number(&format!("{n} / {n}")) + 2.0 + signatures + read + history;
     // Page layout, Find and ⋯, with zoom out and in and Notes when there's room; the zoom between.
     let notes = match crate::edit::notes::count(s) {
         _ if narrow => 0.0,
         0 => step,
-        c => button_w(k, &c.to_string(), true) + 2.0,
+        c => button_w(k, &c.to_string()) + 2.0,
     };
     // Width beside Page Layout while drawing (`markup::width_button`).
     let buttons = if narrow { 3.0 } else { 5.0 } + if s.edit.mk.tool.draws() { 1.0 } else { 0.0 };
     let pct = t::zoom_percent(format_args!("{:.0}", zoom * 100.0));
-    let trail = buttons * step + button_w(k, &pct, false).max(56.0) + 2.0 + notes + 6.0;
+    let trail = buttons * step + number(&pct).max(56.0) + notes + 6.0;
     (lead, trail)
 }
 
@@ -190,28 +220,35 @@ fn fit(s: &App, k: &Kit, tools: &[&'static Command]) -> (bool, usize) {
     }
     let room = |labels: bool| {
         let (lead, trail) = ends(s, k, labels);
-        s.canvas[0] - lead - trail - 16.0
+        // A labelled group needs equal room in the two spacers when Undo and Redo appear.
+        // In icon mode the group can use the trailing slack to keep more actions in reach.
+        let balance = if labels && !s.tab().is_some_and(|t| t.reading.on) {
+            if s.edit.mk.tool.draws() { icon_step(k) } else { 2.0 * icon_step(k) }
+        } else {
+            0.0
+        };
+        // The lead already includes a 2 pt step after its last item. With history reserved
+        // allow 4 pt for the rest of its inset and 8 pt for the trailing spacer.
+        s.canvas[0] - lead - trail - balance - if labels { 16.0 } else { 12.0 }
     };
-    let all = |labels: bool| tools.iter().map(|e| tool_w(k, e, labels)).sum::<f32>();
+    let fitting = |labels| {
+        let room = room(labels);
+        let mut used = 0.0;
+        tools.iter().take_while(|e| {
+            used += tool_w(k, e, labels);
+            let fits = used <= room;
+            used += TOOL_GAP;
+            fits
+        }).count()
+    };
     if !s.hide_labels {
-        if all(true) <= room(true) {
-            return (true, tools.len());
-        }
-        // The words go only when folding the last tool into ⋯ isn't enough: Edit text and Add text
-        // are told apart by them (their icons alone read alike), and at 1280 pt the default group
-        // is one tool too wide for them.
-        let last = tools.last().map_or(0.0, |e| tool_w(k, e, true));
-        if all(true) - last <= room(true) {
-            return (true, tools.len().saturating_sub(1));
+        // Keep the words that distinguish Edit from Add text if at most the last tool folds.
+        let n = fitting(true);
+        if n + 1 >= tools.len() {
+            return (true, n);
         }
     }
-    let room = room(false);
-    let mut used = 0.0;
-    let n = tools.iter().take_while(|e| {
-        used += tool_w(k, e, false);
-        used <= room
-    }).count();
-    (false, n)
+    (false, fitting(false))
 }
 
 /// A row tile's width while customising: its icon square without words, else its labelled button.
@@ -219,7 +256,7 @@ fn edit_tile_w(k: &Kit, id: &str, labels: bool) -> f32 {
     if !labels {
         return icon_side(k);
     }
-    crate::commands::tool(id).map_or_else(|| icon_side(k), |e| button_w(k, label(e), true))
+    crate::commands::tool(id).map_or_else(|| icon_side(k), |e| button_w(k, label(e)).ceil())
 }
 
 fn edit_row_w(k: &Kit, ids: &[&str], labels: bool) -> f32 {
@@ -269,18 +306,7 @@ pub fn labels(s: &App, k: &Kit) -> bool {
     if s.custom.open {
         edit_labels(s, k)
     } else {
-        fit(s, k, &items(s)).0
-    }
-}
-
-/// What the toolbar's tool runs: the command, but Highlight makes the mark its ▾ picked.
-fn run(s: &mut App, e: &'static Command, tx: &mut Tx) {
-    match e.id() {
-        "highlight" => {
-            crate::reading::leave(s);
-            markup::command(s, s.edit.mk.mark)
-        }
-        _ => e.run(s, tx),
+        fit(s, k, &visible_items(s)).0
     }
 }
 
@@ -296,60 +322,63 @@ fn tool_button(s: &App, k: &Kit, e: &'static Command, labels: bool) -> El {
     let Some((id, glyph)) = e.tool else { return el() };
     let on = pressed(s, id);
     let keys = crate::keymap::label(id);
-    let k = if on { crate::chrome::toolbar_on_kit(k.dark, s.large_icons) } else { k };
-    let arrow = match id {
-        "sign" => Some(crate::edit::sign::arrow(s, k)),
-        "stamps" => Some(crate::edit::stamping::arrow(s, k)),
-        "text-box" => Some(markup::text_box_arrow(s, k)),
-        "highlight" | "draw" => Some(options(s, k, id).build(k, &mut Vec::new())),
-        _ => None,
+    let pair = split(id);
+    let open = match pair {
+        Some(Split::Sign) => s.edit.sg.menu_open,
+        Some(Split::Stamp) => s.edit.sp.menu_open,
+        Some(Split::TextBox) => crate::own_menu::open_under(s, "text-box-arrow"),
+        _ => s.custom.menu == Some(id),
     };
-    let joined = arrow.is_some();
+    let active = on || open;
+    let k = if active { crate::chrome::toolbar_on_kit(k.dark, s.large_icons) } else { k };
     let main = if labels {
-        let b = Button::new(label(e)).variant(ButtonVariant::GhostMuted).control_size(ControlSize::Large).icon(glyph).pressed(on).help(e.name()).shortcut(keys).on_press(move |s: &mut App, tx: &mut Tx| run(s, e, tx));
-        if joined { b.skin_with(move |s| quiet(s, on, None)) } else { b }.build(k)
+        let b = Button::new(label(e)).variant(ButtonVariant::GhostMuted).control_size(ControlSize::Large).icon(glyph).pressed(on).help(e.name()).shortcut(keys).on_press(move |s: &mut App, tx: &mut Tx| e.run(s, tx));
+        if pair.is_some() { b.skin_with(segment) } else { b }.build(k).px(TOOL_PAD)
     } else {
-        let ink = k.c.icon_base;
-        let b = IconButton::new(glyph).variant(IconButtonVariant::GhostMuted).control_size(ControlSize::Large).pressed(on).help(e.name()).shortcut(keys).on_press(move |s: &mut App, tx: &mut Tx| run(s, e, tx));
-        if joined { b.skin_with(move |s| quiet(s, on, Some(ink))) } else { b }.build(k)
+        let b = IconButton::new(glyph).variant(IconButtonVariant::GhostMuted).control_size(ControlSize::Large).pressed(on).help(e.name()).shortcut(keys).on_press(move |s: &mut App, tx: &mut Tx| e.run(s, tx));
+        if pair.is_some() { b.skin_with(segment) } else { b }.build(k)
     };
     let main = main.key(format!("tool-{id}")).preserve_focus_on_press(true);
-    let Some(arrow) = arrow else { return main };
-    // One control, two targets: the words give up their trailing padding to the ▾ beside them,
-    // keeping one inset (4), and one capsule, the row's, spans both while the tool is on or its
-    // words are hovered. The ▾ hovered or open lights alone (`arrow_button`).
-    let r = row().key(format!("tool-wrap-{id}")).center_y().radius(btn_metrics(k).radius).child(if labels { main.pr(4.0) } else { main }).child(arrow);
-    if on { r.fill(k.c.pressed) } else { k.hover_surface(r, rune::Color::TRANSPARENT, k.c.hover, false, true) }
-}
-
-/// A button beside a ▾ paints no surface of its own: the row's capsule, hovered or on, is its
-/// surface. Off, it keeps its own press, and an icon darkens to `ink` under the pointer, as the
-/// toolbar's other buttons do.
-fn quiet(mut s: rune_kit::ButtonSkin, on: bool, ink: Option<rune::Color>) -> rune_kit::ButtonSkin {
-    (s.fill, s.hover) = (rune::Color::TRANSPARENT, rune::Color::TRANSPARENT);
-    if on {
-        s.pressed = rune::Color::TRANSPARENT;
+    let Some(pair) = pair else { return main };
+    let arrow = match pair {
+        Split::Sign => crate::edit::sign::arrow(s, k),
+        Split::Stamp => crate::edit::stamping::arrow(s, k),
+        Split::TextBox => markup::text_box_arrow(s, k),
+        Split::Mark(_) | Split::Draw => options(s, k, id, pair).build(k, &mut Vec::new()),
+    };
+    // Rune mirrors the padding and corners together with the row in RTL.
+    let main = if labels { main.pr(SEAM_PAD) } else { main };
+    let r = btn_metrics(k).radius;
+    // The hairline sits over the join without taking a point away from either hit target.
+    let line = el().size(1.0, icon_side(k) * 0.5).fill(k.c.icon_base.alpha(0.22)).a11y_hidden();
+    let seam = row().w(0.0).child(if active { line } else { line.group_opacity(0.0, 1.0) });
+    let wrap = row().key(format!("tool-wrap-{id}")).gap(0.0).center_y().radius(r)
+        .hover_group_pointer().child(main.corners([r, 0.0, 0.0, r])).child(seam).child(arrow);
+    if active {
+        wrap.fill(k.c.pressed)
     } else {
-        s.icon_hover = ink;
+        let wash = crate::chrome::on_kit(k.dark).c.pressed;
+        k.hover_surface(wrap, Color::TRANSPARENT, wash.alpha(wash.a * 0.5), false, true)
     }
-    s
 }
 
-/// A tool's ▾: its options' trigger, as large a target as the toolbar's other buttons. Hovered,
-/// it lights alone, not the tool's capsule around it (`tool_button`).
+/// The pair owns the active wash; each target keeps its own hover, press and focus feedback.
+fn segment(mut skin: rune_kit::ButtonSkin) -> rune_kit::ButtonSkin {
+    skin.fill = Color::TRANSPARENT;
+    skin
+}
+
 pub fn arrow_button(k: &Kit, key: &str, name: &str, open: bool, f: impl Fn(&mut App) + 'static) -> El {
-    let mut b = IconButton::new(&ic::CHEVRON_DOWN).variant(IconButtonVariant::GhostMuted).control_size(ControlSize::Large).help(t::tool_options(name)).expanded(open).on_press(f);
-    let aw = arrow_w(k);
-    if (aw - icon_metrics(k).size).abs() > 0.5 {
-        b = b.width(aw);
-    }
-    b.build(k).key(key.to_string()).preserve_focus_on_press(true).hover_alone()
+    let r = btn_metrics(k).radius;
+    IconButton::from_el_with(|ink| rune::icon(&ic::CHEVRON_DOWN, 12.0).color(ink))
+        .variant(IconButtonVariant::GhostMuted).control_size(ControlSize::Large).width(ARROW_W)
+        .skin_with(segment).help(t::tool_options(name)).expanded(open).on_press(f)
+        .build(k).corners([0.0, r, r, 0.0])
+        .key(key.to_string()).preserve_focus_on_press(true)
 }
 
-/// Highlight's and Draw's ▾ menus: the mark or the drawing tool, and the colour; with Rectangle
-/// or Ellipse, its fill too. Picking a colour in Highlight's recolours a picked text mark in
-/// place; otherwise picking an option turns the tool on with it.
-fn options(s: &App, k: &Kit, id: &'static str) -> Menu {
+/// Each text mark offers just its own colours. Draw also offers shapes and fills.
+fn options(s: &App, k: &Kit, id: &'static str, pair: Split) -> Menu {
     let key = format!("{id}-options");
     let open = s.custom.menu == Some(id);
     let name = crate::commands::tool(id).map_or("", label);
@@ -360,43 +389,36 @@ fn options(s: &App, k: &Kit, id: &'static str) -> Menu {
         return m;
     }
     let mk = &s.edit.mk;
-    let draw = id == "draw";
-    let kinds: Vec<(Tool, &'static str)> = if draw {
-        vec![(Tool::Ink, t::pen()), (Tool::Rect, t::markup_rectangle()), (Tool::Ellipse, t::markup_ellipse()), (Tool::Arrow, t::markup_arrow()), (Tool::Line, t::markup_line())]
+    let at = if let Split::Mark(tool) = pair {
+        markup::mark_color(s, tool)
     } else {
-        vec![(Tool::Highlight, t::markup_highlight()), (Tool::Underline, t::markup_underline()), (Tool::StrikeOut, t::markup_strike_through())]
-    };
-    let current = if draw { mk.pen } else { mk.mark };
-    m = m.group_label(if draw { t::draw() } else { t::stamp_style() });
-    for (tool, words) in kinds {
-        m = m.item(MenuItem::new(words).checked(tool == current).on_select(move |s: &mut App| {
-            s.custom.menu = None;
-            if tool.draws() {
+        m = m.group_label(t::draw());
+        for (tool, words) in [(Tool::Ink, t::pen()), (Tool::Rect, t::markup_rectangle()), (Tool::Ellipse, t::markup_ellipse()), (Tool::Arrow, t::markup_arrow()), (Tool::Line, t::markup_line())] {
+            m = m.item(MenuItem::new(words).checked(tool == mk.pen).on_select(move |s: &mut App| {
+                s.custom.menu = None;
                 markup::set_tool(s, tool);
-            } else {
-                s.edit.mk.mark = tool;
-                markup::command(s, tool);
-            }
-        }));
-    }
-    m = m.separator().group_label(t::colour());
-    let at = if draw { mk.ink } else { markup::mark_color(s) };
+            }));
+        }
+        m = m.separator();
+        mk.ink
+    };
+    m = m.group_label(t::colour());
     for (i, (name, _)) in markup::COLORS.iter().enumerate() {
-        let swatch = markup::swatch(markup::color(i, !draw), 14.0, crate::chrome::kit(false));
+        let swatch = markup::swatch(markup::color(i, matches!(pair, Split::Mark(Tool::Highlight))), 14.0, crate::chrome::kit(false));
         m = m.item(MenuItem::new(name.text()).lead(swatch).checked(i == at).on_select(move |s: &mut App| {
             s.custom.menu = None;
-            if draw {
+            if let Split::Mark(tool) = pair {
+                markup::pick_mark_color(s, tool, i);
+            } else {
                 markup::set_ink(s, i);
                 if !s.edit.mk.tool.draws() {
                     let pen = s.edit.mk.pen;
                     markup::set_tool(s, pen);
                 }
-            } else {
-                markup::pick_mark_color(s, i);
             }
         }));
     }
-    if draw && matches!(mk.pen, Tool::Rect | Tool::Ellipse) {
+    if matches!(pair, Split::Draw) && matches!(mk.pen, Tool::Rect | Tool::Ellipse) {
         let pen = mk.pen;
         m = m.separator().group_label(t::markup_fill());
         for f in std::iter::once(None).chain((0..markup::FILLS).map(Some)) {
@@ -417,13 +439,13 @@ fn options(s: &App, k: &Kit, id: &'static str) -> Menu {
 /// The tool group, between the toolbar's ends; while it's customised, its tools to drag. The
 /// tools a narrow toolbar has no room for go into ⋯ (returned).
 pub fn group(s: &App, k: &Kit) -> (El, Vec<&'static Command>) {
-    let tools = items(s);
     if s.custom.open {
         let r = row().key("tool-group").padding(2.0).radius(9.0).border(1.0, k.c.border_strong).child(edit_row(s, k));
         return (r, Vec::new());
     }
+    let tools = visible_items(s);
     let (labels, n) = fit(s, k, &tools);
-    let g = row().key("tool-group").gap(2.0).center_y().children(tools[..n].iter().map(|e| tool_button(s, k, e, labels)));
+    let g = row().key("tool-group").gap(TOOL_GAP).center_y().children(tools[..n].iter().map(|e| tool_button(s, k, e, labels)));
     (g, tools[n..].to_vec())
 }
 
@@ -443,7 +465,8 @@ pub fn more(s: &App, k: &Kit, rest: &[&'static Command]) -> Menu {
     let item = |e: &'static Command| {
         let mut i = MenuItem::new(e.title()).key(format!("more-{}", e.id())).on_select_tx(move |s: &mut App, tx: &mut Tx| {
             s.custom.menu = None;
-            run(s, e, tx);
+            s.custom.page_appearance_open = false;
+            e.run(s, tx);
         });
         if let Some((_, glyph)) = e.tool {
             i = i.icon(glyph);
@@ -451,7 +474,10 @@ pub fn more(s: &App, k: &Kit, rest: &[&'static Command]) -> Menu {
         let keys = crate::keymap::label(e.id());
         if keys.is_empty() { i } else { i.shortcut(keys) }
     };
-    let mut m = Menu::new("more-menu").label(t::more()).trigger(trigger).open(open).placement(Placement::BottomEnd).min_width(220.0).on_close(|s: &mut App| s.custom.menu = None);
+    let mut m = Menu::new("more-menu").label(t::more()).trigger(trigger).open(open).placement(Placement::BottomEnd).min_width(220.0).on_close(|s: &mut App| {
+        s.custom.menu = None;
+        s.custom.page_appearance_open = false;
+    });
     // Closed, the trigger is all the frame needs: the rows are built only while shown.
     if !open {
         return m;
@@ -460,28 +486,38 @@ pub fn more(s: &App, k: &Kit, rest: &[&'static Command]) -> Menu {
     if let Some(e) = crate::commands::by_id(crate::toolbox::ID).filter(|e| e.is_enabled(s)) {
         m = m.item(MenuItem::new(e.title()).key("more-all-tools").icon(&crate::toolbox::TOOLBOX).on_select_tx(move |s: &mut App, tx: &mut Tx| {
             s.custom.menu = None;
+            s.custom.page_appearance_open = false;
             e.run(s, tx);
         })).separator();
+    }
+    if let Some(e) = crate::commands::by_id("ask-opencode").filter(|e| e.is_enabled(s)) {
+        m = m.item(item(e).icon(&ic::MCP)).separator();
     }
     // Reading mode, when a narrow toolbar has no room for its button.
     if crate::chrome::narrow_frame(s) {
         let keys = crate::keymap::label("reading-mode");
         let i = MenuItem::new(t::reading_mode()).key("more-reading-mode").icon(&crate::reading::view::READER).checked(crate::reading::active(s)).on_select(|s: &mut App| {
             s.custom.menu = None;
+            s.custom.page_appearance_open = false;
             crate::nav::jump(s, crate::reading::toggle);
         });
         m = m.item(if keys.is_empty() { i } else { i.shortcut(keys) }).separator();
     }
     if let Some(e) = crate::commands::by_id("dark-pages").filter(|e| e.is_enabled(s)) {
-        m = m.item(item(e).icon(&ic::APPEARANCE).checked(s.dark_pages())).separator();
+        m = m.item(item(e).icon(&ic::APPEARANCE).checked(s.dark_pages()));
+        if !crate::reading::active(s) && !crate::present::is_active(s) {
+            m = m.item(page_appearance_menu(s, k));
+        }
+        m = m.separator();
     }
     // Show notes, checked while markers show; before it the
     // notes' list, when a narrow toolbar has no room for its button.
-    if s.tab().is_some_and(|t| t.doc.is_some()) {
+    if crate::commands::has_editable_document(s) {
         if crate::chrome::narrow_frame(s) {
             let keys = crate::keymap::label("notes");
             let i = MenuItem::new(t::notes()).key("more-notes").icon(&ic::COMMENT).checked(s.edit.nt.open).on_select(|s: &mut App| {
                 s.custom.menu = None;
+                s.custom.page_appearance_open = false;
                 crate::edit::notes::toggle(s);
             });
             m = m.item(if keys.is_empty() { i } else { i.shortcut(keys) });
@@ -489,6 +525,7 @@ pub fn more(s: &App, k: &Kit, rest: &[&'static Command]) -> Menu {
         let keys = crate::keymap::label("show-notes");
         let i = MenuItem::new(t::show_notes()).key("more-show-notes").icon(&ic::COMMENT).checked(crate::edit::notes::markers_on()).on_select(|s: &mut App| {
             s.custom.menu = None;
+            s.custom.page_appearance_open = false;
             crate::edit::notes::toggle_markers(s);
         });
         m = m.item(if keys.is_empty() { i } else { i.shortcut(keys) }).separator();
@@ -502,19 +539,34 @@ pub fn more(s: &App, k: &Kit, rest: &[&'static Command]) -> Menu {
     }
     // The inserts under where they go, and the page dialogs (`page_commands`: Extract, which acts
     // on selected pages, is the strip's).
-    if s.tab().is_some_and(|t| t.doc.is_some()) {
+    if crate::commands::has_editable_document(s) {
         use crate::edit::page_commands::{self, Scope};
-        let close = |s: &mut App| s.custom.menu = None;
+        let close = |s: &mut App| {
+            s.custom.menu = None;
+            s.custom.page_appearance_open = false;
+        };
         m = page_commands::add_to(m.group_label(t::insert_after_page(page_commands::insert_gap(s))), s, |c| c.scope == Scope::Gap, None, close).separator();
         m = page_commands::add_to(m.group_label(t::pages()), s, |c| c.scope == Scope::Document, None, close).separator();
     }
+    let read_only = s.tab().and_then(|t| t.doc.as_ref()).is_some_and(|d| !d.is_editable());
+    let mut convert = if crate::commands::can_convert_to_pdf(s) { crate::commands::by_id("convert-to-pdf") } else { None };
     let groups: [(&str, &[&str]); 2] = [(t::more_add(), &["image", "measure"]), (t::more_document(), &["reduce", "encrypt", "flatten-forms-and-markup", "replace-pages", "print"])];
     for (title, ids) in groups {
+        let mut tools: Vec<&'static Command> = ids.iter().filter_map(|id| crate::commands::by_id(id)).filter(|c| !read_only || c.is_enabled(s)).collect();
+        if title == t::more_document() && let Some(e) = convert.take() {
+            tools.push(e);
+        }
+        if tools.is_empty() {
+            continue;
+        }
         m = m.group_label(title);
-        for e in ids.iter().filter_map(|id| crate::commands::by_id(id)) {
+        for e in tools {
             m = m.item(item(e));
         }
         m = m.separator();
+    }
+    if let Some(e) = convert {
+        m = m.group_label(t::more_document()).item(item(e)).separator();
     }
     let plugin_tools = plugins::actions(s, Hook::Tool);
     if !plugin_tools.is_empty() {
@@ -523,6 +575,7 @@ pub fn more(s: &App, k: &Kit, rest: &[&'static Command]) -> Menu {
             let key = format!("more-plugin-{}", action.key);
             m = m.item(MenuItem::new(action.label.clone()).key(key).icon(&ic::EXTENSIONS).on_select_tx(move |s: &mut App, tx: &mut Tx| {
                 s.custom.menu = None;
+                s.custom.page_appearance_open = false;
                 plugins::invoke(s, &action, tx);
             }));
         }
@@ -549,10 +602,12 @@ pub fn layers(s: &App, k: &Kit, layer: &mut Vec<El>) {
             let shown = !crate::reading::active(s) && items(s).iter().any(|e| e.id() == crate::toolbox::ID) && !group(s, tk).1.iter().any(|e| e.id() == crate::toolbox::ID);
             crate::toolbox::layer(s, k, if shown { "tool-all-tools" } else { "more" }, layer);
         }
-        Some(id @ ("highlight" | "draw")) => {
-            let _ = options(s, k, id).build(k, layer);
+        Some(id) => {
+            if let Some(pair @ (Split::Mark(_) | Split::Draw)) = split(id) {
+                let _ = options(s, k, id, pair).build(k, layer);
+            }
         }
-        _ => {}
+        None => {}
     }
     layer.extend(drag_el(s, k));
 }
@@ -581,6 +636,74 @@ pub fn context(s: &mut App, p: PointerPress, _tx: &mut Tx) {
     });
 }
 
+/// ⋯ ▸ Page appearance: the six per-tab choices as one radio group plus Change page colours…
+fn page_appearance_menu(s: &App, k: &Kit) -> MenuItem {
+    let current = s.page_theme_override();
+    let choice = |id: &'static str, label: &str, preset: Option<PagePreset>, lead: Option<El>| {
+        let mut item = MenuItem::new(label.to_string())
+            .key(format!("more-{id}"))
+            .checked(current == preset)
+            .on_select_tx(move |s: &mut App, tx: &mut Tx| {
+                s.custom.menu = None;
+                s.custom.page_appearance_open = false;
+                tx.instant();
+                s.set_page_preset(s.active, preset);
+            });
+        if let Some(lead) = lead {
+            item = item.lead(lead);
+        }
+        MenuEntry::item(item)
+    };
+    let entries = vec![
+        choice("page-appearance-default", t::page_appearance_use_default(), None, Some(default_page_swatch(s, k))),
+        MenuEntry::Separator,
+        choice("page-appearance-original", t::page_appearance_original(), Some(PagePreset::Original), Some(page_preset_swatch(s, k, PagePreset::Original))),
+        choice("page-appearance-sepia", t::page_appearance_sepia(), Some(PagePreset::Sepia), Some(page_preset_swatch(s, k, PagePreset::Sepia))),
+        choice("page-appearance-sage", t::page_appearance_sage(), Some(PagePreset::Sage), Some(page_preset_swatch(s, k, PagePreset::Sage))),
+        choice("page-appearance-dark", t::page_appearance_dark(), Some(PagePreset::Dark), Some(page_preset_swatch(s, k, PagePreset::Dark))),
+        choice("page-appearance-custom", t::page_appearance_custom(), Some(PagePreset::Custom), Some(page_preset_swatch(s, k, PagePreset::Custom))),
+        MenuEntry::Separator,
+        MenuEntry::item(
+            MenuItem::new(t::page_appearance_change_colours())
+                .key("more-page-appearance-change-colours")
+                .lead(el().size(14.0, 14.0))
+                .on_select_tx(|s: &mut App, tx: &mut Tx| {
+                    s.custom.menu = None;
+                    s.custom.page_appearance_open = false;
+                    crate::settings::open_page_colours(s, tx);
+                }),
+        ),
+    ];
+    MenuItem::new(t::page_appearance())
+        .key("more-page-appearance")
+        .icon(&ic::APPEARANCE)
+        .submenu(entries, s.custom.page_appearance_open)
+        .on_submenu(|s: &mut App, open| s.custom.page_appearance_open = open)
+}
+
+/// The resolved default page theme's paper and ink as a small swatch for the ⋯ submenu.
+fn default_page_swatch(s: &App, k: &Kit) -> El {
+    page_theme_swatch(s.default_page_theme(), k)
+}
+
+/// A preset's paper and ink as a small swatch for the ⋯ submenu.
+fn page_preset_swatch(s: &App, k: &Kit, preset: PagePreset) -> El {
+    page_theme_swatch(preset.resolve(s.page_prefs.custom_paper, s.page_prefs.custom_ink, s.page_prefs.keep_images), k)
+}
+
+fn page_theme_swatch(theme: reader_core::PageTheme, k: &Kit) -> El {
+    let paper = theme.paper();
+    let ink = theme.ink_color();
+    let border = if k.dark { k.c.border_strong } else { k.c.border_base };
+    el()
+        .size(14.0, 14.0)
+        .radius(4.0)
+        .fill(Color::srgb_u8(paper[0], paper[1], paper[2]))
+        .border(1.0, border)
+        .center()
+        .child(el().size(4.0, 4.0).radius(2.0).fill(Color::srgb_u8(ink[0], ink[1], ink[2])))
+}
+
 // ---- Customising the group ----
 
 /// The group being customised (the grid of tools open, and a tool being dragged between them), and
@@ -590,6 +713,8 @@ pub struct Custom {
     pub open: bool,
     pub menu: Option<&'static str>,
     drag: Option<Dragging>,
+    /// The ⋯ menu's Page appearance submenu open.
+    pub page_appearance_open: bool,
     /// The row's tiles and the grid, as last laid out, in window points: `[x, y, w, h]`.
     row_at: [f32; 4],
     grid_at: [f32; 4],
@@ -844,7 +969,7 @@ fn tile_face(k: &Kit, id: &str, labels: bool, side: f32, glyph: f32) -> El {
     };
     let bm = btn_metrics(k);
     let radius = if side > BUTTON { 10.0 } else { bm.radius };
-    let w = button_w(k, label(e), true);
+    let w = edit_tile_w(k, id, true);
     row()
         .size(w, side)
         .px(bm.padding_x)
@@ -1138,6 +1263,13 @@ mod tests {
         app
     }
 
+    fn custom_app(canvas: [f32; 2], pages: usize, zoom: f32) -> App {
+        // Exercise saved layouts from before Underline and Strike-through joined the defaults.
+        let mut app = test_app(canvas, pages, zoom);
+        app.tool_ids = Some(CUSTOM.iter().map(|id| id.to_string()).collect());
+        app
+    }
+
     fn toolbar_view(s: &App, cx: &mut rune::Cx<App>) -> El {
         toolbar_base(s, cx, false)
     }
@@ -1179,6 +1311,7 @@ mod tests {
             .collect()
     }
 
+    const CUSTOM: [&str; 7] = ["highlight", "note", "draw", "edit-text", "text-box", "sign", "stamps"];
     const SEVEN: [&str; 7] = ["Highlight", "Note", "Draw", "Edit", "Add text", "Sign", "Stamp"];
 
     fn rect(rt: &rune::Runtime<App>, key: &str) -> [f32; 4] {
@@ -1343,20 +1476,97 @@ mod tests {
         );
     }
 
+    #[test]
+    fn split_tools_fit_as_pairs_in_both_directions() {
+        crate::config::with_test("", || {
+            for rtl in [false, true] {
+                for (width, large, icons) in [
+                    (1800.0, true, false), (1440.0, false, false), (1280.0, false, false),
+                    (1440.0, true, false), (1440.0, true, true), (1280.0, true, false),
+                    (900.0, false, false), (900.0, true, false),
+                    (884.0, true, false), (360.0, true, false), (360.0, false, false),
+                    (344.0, true, false), (344.0, false, false),
+                ] {
+                    let mut app = test_app([width, 800.0], 3, 1.0);
+                    app.large_icons = large;
+                    app.hide_labels = icons;
+                    let view = if rtl { toolbar_view_rtl } else { toolbar_view };
+                    let mut rt = rune::Runtime::new(app, view, (width, 800.0), rune::Env::new(false, 1.0));
+                    settle(&mut rt);
+                    let k = crate::chrome::toolbar_kit(false, large);
+                    let words = labels(&rt.state, k);
+                    let ctx = format!("{width} pt, large={large}, icons={icons}, rtl={rtl}");
+                    let mut rects = Vec::new();
+                    for &id in DEFAULT {
+                        let Some((main, _)) = rt.presented(&format!("tool-{id}")) else { break };
+                        let r = normal_tool_rect(&rt, id);
+                        let expected = tool_w(k, commands::tool(id).unwrap(), words);
+                        assert!((r[2] - expected).abs() < 0.05, "{ctx}: {id} width {:?}, expected {expected}", r);
+                        if !matches!(id, "note" | "edit-text") {
+                            let arrow = rect(&rt, &format!("{id}-arrow"));
+                            let (a, b) = if rtl { (arrow, main) } else { (main, arrow) };
+                            assert!((a[0] + a[2] - b[0]).abs() < 0.01, "{ctx}: {id} seam {a:?} {b:?}");
+                            assert!((16.0..=20.0).contains(&arrow[2]));
+                            assert_eq!(main[3], arrow[3]);
+                        }
+                        rects.push(r);
+                    }
+                    if width >= 1440.0 {
+                        assert_eq!(words, !icons && (!large || width >= 1800.0), "{ctx}");
+                        assert_eq!(rects.len(), DEFAULT.len(), "{ctx}");
+                    }
+                    if (884.0..=900.0).contains(&width) {
+                        assert!(!words && rt.find("tool-draw").is_some(), "{ctx}");
+                    }
+                    if width <= 360.0 {
+                        // A 360 pt frame can fit one complete pair. A 360 pt window has
+                        // only 344 pt inside its insets and sends all tools to More.
+                        assert_eq!(rects.len(), usize::from(width == 360.0 && !large), "{ctx}");
+                    }
+                    rects.sort_by(|a, b| a[0].total_cmp(&b[0]));
+                    for ab in rects.windows(2) {
+                        let gap = ab[1][0] - ab[0][0] - ab[0][2];
+                        assert!((4.0..=6.0).contains(&gap), "{ctx}: {gap} pt between tools");
+                    }
+                    for key in ["sidebar", "page", "reading-toggle", "page-layout", "zoom", "more"] {
+                        if let Some((r, _)) = rt.presented(key) {
+                            rects.push(r);
+                        }
+                    }
+                    assert_no_overlap(rects, &ctx);
+                    assert_more_fits(&rt, &ctx);
+                }
+            }
+        });
+    }
+
+    #[test]
+    fn reset_restores_all_three_marks_together() {
+        crate::config::with_test("", || {
+            let mut rt = rune::Runtime::new(custom_app([1440.0, 800.0], 3, 1.0), toolbar_view, (1440.0, 800.0), rune::Env::new(false, 1.0));
+            rt.update(|s, _| customize(s));
+            settle(&mut rt);
+            click_key(&mut rt, "tools-reset");
+            assert_custom_labels(&rt, &["Highlight", "Underline", "Strike-through", "Note", "Draw", "Edit", "Add text", "Sign", "Stamp"], "reset");
+            click_key(&mut rt, "tools-done");
+            assert_normal_labels(&rt, &["Highlight", "Underline", "Strike-through", "Note", "Draw", "Edit", "Add text", "Sign", "Stamp"], "reset");
+        });
+    }
+
     /// #926: customising the toolbar with Show tool labels checked must show each tool's words
     /// live, agree with Read, fit the toolbar, and restore them when toggled from the sheet or
     /// the context menu.
     #[test]
     fn customizer_shows_and_toggles_tool_labels_live() {
         crate::config::with_test("", || {
-            let mut rt = rune::Runtime::new(test_app([1446.0, 910.0], 869, 1.48), toolbar_view, (1462.0, 910.0), rune::Env::new(false, 1.0));
+            let mut rt = rune::Runtime::new(custom_app([1446.0, 910.0], 869, 1.48), toolbar_view, (1462.0, 910.0), rune::Env::new(false, 1.0));
             rt.frame(0.0);
             assert!(!rt.state.hide_labels);
             rt.update(|s, _| customize(s));
             settle(&mut rt);
             assert!(rt.state.custom.open);
 
-            // Default 7 tools with Show tool labels checked: every word shows, wider than 28 pt,
+            // Seven customised tools with Show tool labels checked: every word shows, wider than 28 pt,
             // non-overlapping, and more stays inside the toolbar.
             assert_custom_labels(&rt, &SEVEN, "1462x910 labels on");
 
@@ -1365,7 +1575,7 @@ mod tests {
             assert!(rt.state.hide_labels);
             assert_eq!(crate::config::switch("toolbar.labels"), Some(false));
             assert_custom_icon_only(&rt, "1462x910 labels off");
-            assert_eq!(list(&rt.state), DEFAULT, "toggling labels must not change the tools");
+            assert_eq!(list(&rt.state), CUSTOM, "toggling labels must not change the tools");
 
             // Toggle them back on: both restore immediately and the setting clears.
             click_key(&mut rt, "tools-labels");
@@ -1392,7 +1602,7 @@ mod tests {
 
             // Narrow 1012 pt window (1280 with a 260 pt sidebar): 7 tools drop their words, Read
             // agrees, and more does not overflow. With 2 tools left, labels come back immediately.
-            let mut narrow = rune::Runtime::new(test_app([1012.0, 800.0], 869, 1.48), toolbar_view, (1012.0, 800.0), rune::Env::new(false, 1.0));
+            let mut narrow = rune::Runtime::new(custom_app([1012.0, 800.0], 869, 1.48), toolbar_view, (1012.0, 800.0), rune::Env::new(false, 1.0));
             narrow.frame(0.0);
             narrow.update(|s, _| customize(s));
             settle(&mut narrow);
@@ -1426,7 +1636,7 @@ mod tests {
     #[test]
     fn customizer_drag_reorder_add_and_remove_with_labels_and_rtl() {
         crate::config::with_test("", || {
-            let mut rt = rune::Runtime::new(test_app([1446.0, 910.0], 3, 1.0), toolbar_view, (1462.0, 910.0), rune::Env::new(false, 1.0));
+            let mut rt = rune::Runtime::new(custom_app([1446.0, 910.0], 3, 1.0), toolbar_view, (1462.0, 910.0), rune::Env::new(false, 1.0));
             rt.frame(0.0);
             rt.update(|s, _| customize(s));
             settle(&mut rt);
@@ -1552,7 +1762,7 @@ mod tests {
             // Right-to-left: all labels show without overlap, more stays inside, and dragging
             // Highlight past Note (leftward, the row's reading direction) reorders cleanly.
             crate::config::with_test("", || {
-                let mut rtl = rune::Runtime::new(test_app([1446.0, 910.0], 3, 1.0), toolbar_view_rtl, (1462.0, 910.0), rune::Env::new(false, 1.0));
+                let mut rtl = rune::Runtime::new(custom_app([1446.0, 910.0], 3, 1.0), toolbar_view_rtl, (1462.0, 910.0), rune::Env::new(false, 1.0));
                 rtl.frame(0.0);
                 rtl.update(|s, _| customize(s));
                 settle(&mut rtl);
@@ -1610,12 +1820,12 @@ mod tests {
         });
     }
 
-    /// At 1180 pt (canvas 1164) the 7 default tools fit labelled in the customised row; hovering a
+    /// At 1180 pt (canvas 1164) the seven saved tools fit labelled in the customised row; hovering a
     /// wide grid tool over it must not overflow more or clip Read, and dropping must stay clean.
     #[test]
     fn customizer_wide_grid_drag_keeps_row_from_overflowing() {
         crate::config::with_test("", || {
-            let mut rt = rune::Runtime::new(test_app([1164.0, 800.0], 3, 1.0), toolbar_view, (1180.0, 800.0), rune::Env::new(false, 1.0));
+            let mut rt = rune::Runtime::new(custom_app([1164.0, 800.0], 3, 1.0), toolbar_view, (1180.0, 800.0), rune::Env::new(false, 1.0));
             rt.frame(0.0);
             rt.update(|s, _| customize(s));
             settle(&mut rt);

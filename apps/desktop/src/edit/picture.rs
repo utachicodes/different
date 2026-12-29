@@ -187,6 +187,10 @@ fn cached<T>(s: &App, page: usize, cache: &Cache<T>, read: impl Fn(&reader_ops::
         return p.clone();
     }
     cache.retain(|k, _| k.0 == key.0);
+    // Keep the per-document page cache bounded while scrolling a long document.
+    if cache.len() >= 32 {
+        cache.clear();
+    }
     let p = Rc::new(read(&ed.doc));
     cache.insert(key, p.clone());
     p
@@ -199,6 +203,22 @@ fn placed(s: &App, page: usize) -> Rc<Vec<Placed>> {
 /// The images the page's own content draws (those added here included, marked).
 fn drawn(s: &App, page: usize) -> Rc<Vec<PageImage>> {
     cached(s, page, &s.edit.pi.drawn, |d| page_images::list(d, page).unwrap_or_default())
+}
+
+impl State {
+    pub(crate) fn forget_doc(&self, doc_id: u64) {
+        self.cache.borrow_mut().retain(|k, _| k.0 != doc_id);
+        self.drawn.borrow_mut().retain(|k, _| k.0 != doc_id);
+    }
+
+    pub(crate) fn clear_caches(&self) {
+        self.cache.borrow_mut().clear();
+        self.drawn.borrow_mut().clear();
+    }
+
+    pub(crate) fn is_busy(&self) -> bool {
+        self.picked.is_some() || self.grab.is_some() || self.drop_at.is_some()
+    }
 }
 
 fn inside(r: &[f64; 4], pt: [f64; 2]) -> bool {
@@ -434,13 +454,14 @@ pub fn page(s: &App, i: usize, z: f32, k: &Kit, mut e: El) -> El {
     let by = elements::nudged(s, i);
     let r = moving(s, i).map_or([p.rect[0] + by[0], p.rect[1] + by[1], p.rect[2] + by[0], p.rect[3] + by[1]], |m| m.1);
     // A line of the paper's own round it, so the frame shows over a dark picture beside it.
-    let paper = crate::chrome::kit(s.dark_pages()).c.bg_base;
+    let theme = s.tab().map(|t| t.view.page_theme).unwrap_or_default();
+    let paper = crate::tiles::solid_color(Some(theme.paper()));
     e = e.child(elements::boxed(r, z, 2.5).key("image-halo").radius(3.0).border(1.0, paper));
     // One that stays put: its outline, no handles.
     if !p.movable {
         return e.child(elements::boxed(r, z, 1.5).key("sign-frame").radius(2.0).border(1.5, ink));
     }
-    frame(e, r, z, ink, &grips(&r, z, p.square))
+    frame(e, r, z, ink, &grips(&r, z, p.square), theme)
 }
 
 /// A press's target: the image it takes, and the corner of the picked one it resizes (none: the

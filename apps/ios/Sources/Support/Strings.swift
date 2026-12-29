@@ -111,8 +111,6 @@ enum Strings {
     static var defaultReaderAsk: String { NSLocalizedString("mobile-default-reader-ask", comment: "") }
     /// Both apps, a Settings group: how documents show.
     static var reading: String { NSLocalizedString("mobile-reading", comment: "") }
-    /// Both apps, a Settings switch: the same as the reader's Dim pages, in dark mode.
-    static var dimPagesDark: String { NSLocalizedString("mobile-dim-pages-dark", comment: "") }
     /// Both apps, under that switch.
     static var dimPagesAbout: String { NSLocalizedString("mobile-dim-pages-about", comment: "") }
     /// Both apps, a Settings row: how documents are zoomed when they open (its choices are Width and Page).
@@ -415,10 +413,58 @@ enum Strings {
     static var open: String { NSLocalizedString("mobile-open", comment: "") }
     /// Both apps, the Settings row that opens the system's setting for the app's own language (Android 13 and up).
     static var language: String { NSLocalizedString("mobile-language", comment: "") }
-    /// Both apps, page colours in the reader menu and appearance settings.
-    static var darkPages: String { NSLocalizedString("mobile-dark-pages", comment: "") }
-    /// Both apps, explanation under the dark pages switch in Settings.
-    static var darkPagesAbout: String { NSLocalizedString("mobile-dark-pages-about", comment: "") }
+    /// All apps, a Settings row: how a page looks on screen (Original, Sepia, Sage, Dark or Custom), not the file.
+    static var pageAppearance: String { NSLocalizedString("page-appearance", comment: "") }
+    /// All apps, under that row: explains it changes only the screen view, and that prints and exports keep the original colours.
+    static var pageAppearanceAbout: String { NSLocalizedString("page-appearance-about", comment: "") }
+    /// All apps, page appearance choice: follows the app's light or dark setting (light pages in light mode, dark pages in dark mode).
+    static var pageAppearanceFollowApp: String { NSLocalizedString("page-appearance-follow-app", comment: "") }
+    /// All apps, page appearance choice: the page's own colours.
+    static var pageAppearanceOriginal: String { NSLocalizedString("page-appearance-original", comment: "") }
+    /// All apps, page appearance choice: warm, paper-coloured background with brown text (one short word).
+    static var pageAppearanceSepia: String { NSLocalizedString("page-appearance-sepia", comment: "") }
+    /// All apps, page appearance choice: a soft, muted green paper with dark green text (not the herb; one short word).
+    static var pageAppearanceSage: String { NSLocalizedString("page-appearance-sage", comment: "") }
+    /// All apps, page appearance choice: light text on dark paper, images keep their colours unless the keep-image-colours switch is off (one short word).
+    static var pageAppearanceDark: String { NSLocalizedString("page-appearance-dark", comment: "") }
+    /// All apps, page appearance choice: the user's chosen paper and text colours (one short word).
+    static var pageAppearanceCustom: String { NSLocalizedString("page-appearance-custom", comment: "") }
+    /// All apps, page appearance row's choice: clears this tab's override and uses the default page appearance.
+    static var pageAppearanceUseDefault: String { NSLocalizedString("page-appearance-use-default", comment: "") }
+    /// All apps, the button that opens the custom paper and text colour editor.
+    static var pageAppearanceChangeColours: String { NSLocalizedString("page-appearance-change-colours", comment: "") }
+    /// All apps, the two-letter preview glyph inside a page appearance swatch (keep Aa, or a 1-2 character sample in the locale's script).
+    static var pageThemeSample: String { NSLocalizedString("page-theme-sample", comment: "") }
+    /// All apps, a Settings switch: on dark pages, leave images as they are instead of turning them dark.
+    static var keepImageColours: String { NSLocalizedString("keep-image-colours", comment: "") }
+    /// All apps, under that switch: photos and colour figures stay as they are, while black and white scans still turn dark.
+    static var keepImageColoursAbout: String { NSLocalizedString("keep-image-colours-about", comment: "") }
+    /// All apps, a Settings group title: the user's own paper and text colours for Custom page appearance.
+    static var pageColours: String { NSLocalizedString("page-colours", comment: "") }
+    /// All apps, the page background colour field's label (the colour of the page, not a paper size).
+    static var pageColoursPaper: String { NSLocalizedString("page-colours-paper", comment: "") }
+    /// All apps, the text colour field's label.
+    static var pageColoursText: String { NSLocalizedString("page-colours-text", comment: "") }
+    /// All apps, the error under a colour field when the hex value is not valid.
+    static var pageColoursInvalid: String { NSLocalizedString("page-colours-invalid", comment: "") }
+    /// All apps, the warning under the colours when their contrast is low; $ratio is a formatted decimal string like 2.4.
+    static func pageColoursLowContrast(_ ratio: String) -> String {
+        String(format: NSLocalizedString("page-colours-low-contrast", comment: ""), locale: locale, ratio)
+    }
+    /// All apps, the button that adjusts the text colour to improve contrast against the paper.
+    static var pageColoursImprove: String { NSLocalizedString("page-colours-improve", comment: "") }
+    /// All apps, a preset paper and text colour pair's name (a light cream paper).
+    static var pageColoursCream: String { NSLocalizedString("page-colours-cream", comment: "") }
+    /// All apps, a preset paper and text colour pair's name (a soft green paper).
+    static var pageColoursSoftGreen: String { NSLocalizedString("page-colours-soft-green", comment: "") }
+    /// All apps, a preset paper and text colour pair's name (a pale blue paper).
+    static var pageColoursPaleBlue: String { NSLocalizedString("page-colours-pale-blue", comment: "") }
+    /// All apps, a preset paper and text colour pair's name (a warm dark paper).
+    static var pageColoursWarmDark: String { NSLocalizedString("page-colours-warm-dark", comment: "") }
+    /// All apps, a preset paper and text colour pair's name (a dark blue-grey paper).
+    static var pageColoursDarkSlate: String { NSLocalizedString("page-colours-dark-slate", comment: "") }
+    /// All apps, a preset paper and text colour pair's name (a black paper with light text).
+    static var pageColoursBlack: String { NSLocalizedString("page-colours-black", comment: "") }
     /// Both apps, the reader's More menu, a switch: darkens the pages (and what's around them) without changing their colours.
     static var dimPages: String { NSLocalizedString("mobile-dim-pages", comment: "") }
     /// Both apps, the list of a search's matches, each with the words around it: its title, and on iOS the search bar's button that opens it.
@@ -1741,6 +1787,178 @@ enum Strings {
     static var groupYellow: String { NSLocalizedString("group-yellow", comment: "") }
     /// All apps, tab group colour.
     static var groupGreen: String { NSLocalizedString("group-green", comment: "") }
+    /// All apps, the heading over a document's digital signatures.
+    static var signaturesTitle: String { NSLocalizedString("signatures-title", comment: "") }
+    /// All apps, shown when a document has no signatures.
+    static var signatureEmpty: String { NSLocalizedString("signature-empty", comment: "") }
+    /// All apps, shown when the signatures couldn't be checked.
+    static var signatureReadFailed: String { NSLocalizedString("signature-read-failed", comment: "") }
+    /// All apps, the signature's integrity is intact.
+    static var signatureIntact: String { NSLocalizedString("signature-intact", comment: "") }
+    /// All apps, the signed content changed after signing.
+    static var signatureTampered: String { NSLocalizedString("signature-tampered", comment: "") }
+    /// All apps, signature verification failed.
+    static var signatureInvalid: String { NSLocalizedString("signature-invalid", comment: "") }
+    /// All apps, the signer's name or certificate subject.
+    static var signatureSigner: String { NSLocalizedString("signature-signer", comment: "") }
+    /// All apps, when the signature was made.
+    static var signatureTime: String { NSLocalizedString("signature-time", comment: "") }
+    /// All apps, the signer's certificate was not checked.
+    static var signatureUnchecked: String { NSLocalizedString("signature-unchecked", comment: "") }
+    /// All apps, the heading for whether the signer's certificate is trusted.
+    static var signatureTrust: String { NSLocalizedString("signature-trust", comment: "") }
+    /// All apps, the signer's certificate is trusted.
+    static var signatureTrusted: String { NSLocalizedString("signature-trusted", comment: "") }
+    /// All apps, the signer's certificate is not trusted.
+    static var signatureUntrusted: String { NSLocalizedString("signature-untrusted", comment: "") }
+    /// All apps, the certificate issuer's name.
+    static var signatureIssuer: String { NSLocalizedString("signature-issuer", comment: "") }
+    /// All apps, shown when a signing certificate is revoked.
+    static var sigPanelRevoked: String { NSLocalizedString("sig-panel-revoked", comment: "") }
     /// All apps, a menu’s name on the desktop, beside File, Edit and View; on the phones, Home’s heading over its tools.
     static var menuTools: String { NSLocalizedString("menu-tools", comment: "") }
+    /// All apps: menu and button to convert a read-only document to an editable PDF copy.
+    static var convertToPdf: String { NSLocalizedString("convert-to-pdf", comment: "") }
+    /// All apps: shown when converting a document to PDF fails.
+    static var convertToPdfFailed: String { NSLocalizedString("convert-to-pdf-failed", comment: "") }
+    /// All apps: neutral notice shown when viewing a read-only non-PDF document.
+    static func formatReadOnlyNotice(_ format: String) -> String {
+        String(format: NSLocalizedString("format-read-only-notice", comment: ""), locale: locale, format)
+    }
+    /// All apps: shown when an edit action is refused on a read-only document.
+    static var formatReadOnlyCantEdit: String { NSLocalizedString("format-read-only-cant-edit", comment: "") }
+    /// All apps: shown when a file cannot be opened because it is protected by DRM.
+    static var openDrmBody: String { NSLocalizedString("open-drm-body", comment: "") }
+    /// All apps: shown when a file's built-in format is turned off in Settings.
+    static func openFormatDisabled(_ format: String) -> String {
+        String(format: NSLocalizedString("open-format-disabled", comment: ""), locale: locale, format)
+    }
+    /// All apps: shown when a file's built-in format is turned off in Settings and the format name is unknown.
+    static var openFormatDisabledGeneric: String { NSLocalizedString("open-format-disabled-generic", comment: "") }
+    /// All apps: shown when a non-PDF document of a known format is damaged or incomplete.
+    static func openDamagedFormat(_ format: String) -> String {
+        String(format: NSLocalizedString("open-damaged-format", comment: ""), locale: locale, format)
+    }
+    /// All apps: shown when a non-PDF document is damaged or incomplete.
+    static var openDamagedDocument: String { NSLocalizedString("open-damaged-document", comment: "") }
+    /// All apps: heading for the built-in document formats section in Settings.
+    static var pluginsBuiltinFormats: String { NSLocalizedString("plugins-builtin-formats", comment: "") }
+    /// All apps, shown under a signature verified through the EU Trusted List.
+    static var sigPanelEutl: String { NSLocalizedString("sig-panel-eutl", comment: "") }
+    /// All apps, the qualification group's heading in signature details.
+    static var sigQualLabel: String { NSLocalizedString("sig-qual-label", comment: "") }
+    /// All apps, short badge for a qualified electronic signature.
+    static var sigQualBadgeQes: String { NSLocalizedString("sig-qual-badge-qes", comment: "") }
+    /// All apps, short badge for a qualified electronic seal.
+    static var sigQualBadgeQeseal: String { NSLocalizedString("sig-qual-badge-qeseal", comment: "") }
+    /// All apps, full wording for a qualified electronic signature.
+    static var sigQualQes: String { NSLocalizedString("sig-qual-qes", comment: "") }
+    /// All apps, full wording for a qualified electronic seal.
+    static var sigQualQeseal: String { NSLocalizedString("sig-qual-qeseal", comment: "") }
+    /// All apps, full wording for an advanced signature on a qualified certificate.
+    static var sigQualAdesQc: String { NSLocalizedString("sig-qual-ades-qc", comment: "") }
+    /// All apps, full wording for an advanced seal on a qualified certificate.
+    static var sigQualAdesealQc: String { NSLocalizedString("sig-qual-adeseal-qc", comment: "") }
+    /// All apps, full wording for an advanced electronic signature.
+    static var sigQualAdes: String { NSLocalizedString("sig-qual-ades", comment: "") }
+    /// All apps, qualification status when checking is turned off.
+    static var sigQualNotChecked: String { NSLocalizedString("sig-qual-not-checked", comment: "") }
+    /// All apps, qualification status when the issuer is not listed.
+    static var sigQualNotListed: String { NSLocalizedString("sig-qual-not-listed", comment: "") }
+    /// All apps, qualification status when the list cannot be read.
+    static var sigQualUnknown: String { NSLocalizedString("sig-qual-unknown", comment: "") }
+    /// All apps, reason when the issuer is granted and the device is qualified; $country is the country code.
+    static func sigQualReasonGrantedQscd(_ country: String) -> String {
+        String(format: NSLocalizedString("sig-qual-reason-granted-qscd", comment: ""), locale: locale, country)
+    }
+    /// All apps, reason when the issuer is granted without a qualified signing device; $country is the country code.
+    static func sigQualReasonGrantedNoQscd(_ country: String) -> String {
+        String(format: NSLocalizedString("sig-qual-reason-granted-no-qscd", comment: ""), locale: locale, country)
+    }
+    /// All apps, reason when the issuer was withdrawn before the signing time; $country is the country code.
+    static func sigQualReasonWithdrawnSigning(_ country: String) -> String {
+        String(format: NSLocalizedString("sig-qual-reason-withdrawn-signing", comment: ""), locale: locale, country)
+    }
+    /// All apps, reason when the issuer was not granted at issuance time; $country is the country code.
+    static func sigQualReasonWithdrawnIssuance(_ country: String) -> String {
+        String(format: NSLocalizedString("sig-qual-reason-withdrawn-issuance", comment: ""), locale: locale, country)
+    }
+    /// All apps, reason when the issuer is not in the list.
+    static var sigQualReasonNotInList: String { NSLocalizedString("sig-qual-reason-not-in-list", comment: "") }
+    /// All apps, reason when the country's list is unavailable; $country is the country code.
+    static func sigQualReasonListUnavailable(_ country: String) -> String {
+        String(format: NSLocalizedString("sig-qual-reason-list-unavailable", comment: ""), locale: locale, country)
+    }
+    /// All apps, reason when the issuer is marked not qualified; $country is the country code.
+    static func sigQualReasonNotQualified(_ country: String) -> String {
+        String(format: NSLocalizedString("sig-qual-reason-not-qualified", comment: ""), locale: locale, country)
+    }
+    /// All apps, reason when the certificate declares a non-EU legal framework.
+    static var sigQualReasonNonEu: String { NSLocalizedString("sig-qual-reason-non-eu", comment: "") }
+    /// All apps, reason when the certificate is for website authentication.
+    static var sigQualReasonWeb: String { NSLocalizedString("sig-qual-reason-web", comment: "") }
+    /// All apps, reason when the EUTL check is off but the certificate has EU qualified statements.
+    static var sigQualReasonDisabled: String { NSLocalizedString("sig-qual-reason-disabled", comment: "") }
+    /// All apps, reason when the EUTL check did not run for the certificate.
+    static var sigQualReasonUnavailable: String { NSLocalizedString("sig-qual-reason-unavailable", comment: "") }
+    /// All apps, reason when the certificate has no EU qualified statements.
+    static var sigQualReasonNoQc: String { NSLocalizedString("sig-qual-reason-no-qc", comment: "") }
+    /// All apps, reason when the certificate type does not match the list entry.
+    static var sigQualReasonTypeMismatch: String { NSLocalizedString("sig-qual-reason-type-mismatch", comment: "") }
+    /// All apps, reason when the signature or certificate is not valid.
+    static var sigQualReasonInvalid: String { NSLocalizedString("sig-qual-reason-invalid", comment: "") }
+    /// All apps, reason when the certificate is revoked.
+    static var sigQualReasonRevoked: String { NSLocalizedString("sig-qual-reason-revoked", comment: "") }
+    /// All apps, reason when the list data is not enough to decide.
+    static var sigQualReasonIndeterminate: String { NSLocalizedString("sig-qual-reason-indeterminate", comment: "") }
+    /// All apps, the trust service provider's name.
+    static var sigQualTsp: String { NSLocalizedString("sig-qual-tsp", comment: "") }
+    /// All apps, the certificate type row label.
+    static var sigQualType: String { NSLocalizedString("sig-qual-type", comment: "") }
+    /// All apps, certificate type: electronic signature.
+    static var sigQualTypeEsign: String { NSLocalizedString("sig-qual-type-esign", comment: "") }
+    /// All apps, certificate type: electronic seal.
+    static var sigQualTypeEseal: String { NSLocalizedString("sig-qual-type-eseal", comment: "") }
+    /// All apps, certificate type: website authentication.
+    static var sigQualTypeWeb: String { NSLocalizedString("sig-qual-type-web", comment: "") }
+    /// All apps, the signing device row label.
+    static var sigQualDevice: String { NSLocalizedString("sig-qual-device", comment: "") }
+    /// All apps, signing device: qualified device.
+    static var sigQualDeviceQscd: String { NSLocalizedString("sig-qual-device-qscd", comment: "") }
+    /// All apps, signing device: not a qualified device.
+    static var sigQualDeviceOther: String { NSLocalizedString("sig-qual-device-other", comment: "") }
+    /// All apps, the qualified timestamp row label.
+    static var sigQualTimestamp: String { NSLocalizedString("sig-qual-timestamp", comment: "") }
+    /// All apps, the retention period row label.
+    static var sigQualRetention: String { NSLocalizedString("sig-qual-retention", comment: "") }
+    /// All apps, retention period length in years; $years is the number of years.
+    static func sigQualRetentionYears(_ years: String) -> String {
+        String(format: NSLocalizedString("sig-qual-retention-years", comment: ""), locale: locale, years)
+    }
+    /// All apps, a Settings switch that turns on EU Trusted List checks.
+    static var sigEutlToggle: String { NSLocalizedString("sig-eutl-toggle", comment: "") }
+    /// All apps, the description under that switch.
+    static var sigEutlAbout: String { NSLocalizedString("sig-eutl-about", comment: "") }
+    /// All apps, the button that updates the downloaded list.
+    static var sigEutlUpdate: String { NSLocalizedString("sig-eutl-update", comment: "") }
+    /// All apps, status while the list downloads.
+    static var sigEutlDownloading: String { NSLocalizedString("sig-eutl-downloading", comment: "") }
+    /// All apps, status with the date of the last update; $date is the localized date.
+    static func sigEutlUpdated(_ date: String) -> String {
+        String(format: NSLocalizedString("sig-eutl-updated", comment: ""), locale: locale, date)
+    }
+    /// All apps, status when the list was never downloaded.
+    static var sigEutlNotDownloaded: String { NSLocalizedString("sig-eutl-not-downloaded", comment: "") }
+    /// All apps, status when only some country lists are available; $ok and $total are counts.
+    static func sigEutlPartial(_ ok: String, _ total: String) -> String {
+        String(format: NSLocalizedString("sig-eutl-partial", comment: ""), locale: locale, ok, total)
+    }
+    /// All apps, error when the first download fails.
+    static var sigEutlFailed: String { NSLocalizedString("sig-eutl-failed", comment: "") }
+    /// All apps, error when an update fails but a saved copy is used.
+    static var sigEutlFailedCached: String { NSLocalizedString("sig-eutl-failed-cached", comment: "") }
+    /// All apps, button that retries a failed list download.
+    static var sigEutlTryAgain: String { NSLocalizedString("sig-eutl-try-again", comment: "") }
+    /// Both apps, opens the Signature details sheet.
+    static var sigView: String { NSLocalizedString("mobile-sig-view", comment: "") }
 }

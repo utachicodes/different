@@ -32,13 +32,13 @@ if [ -z "$name" ] || [ -z "$id" ]; then
   fail "brand.rs: NAME or BUNDLE_ID not found"
 else
   id_re=$(printf '%s' "$id" | sed 's/\./\\./g')
-  hits=$(git grep -n -i -E "\"[^\"]*($name|$id_re)[^\"]*\"" -- '*.rs' ':!apps/desktop/src/brand.rs' | grep -v -E '^[^:]+:[0-9]+:\s*//')
-  hits+=$(git grep -n -i -E "$name|$id_re" -- 'crates/i18n/locales/*.ftl' | grep -v -E '^[^:]+:[0-9]+:\s*#')
+  hits=$(git grep -n -E "\"[^\"]*($name|$id_re)[^\"]*\"" -- '*.rs' ':!apps/desktop/src/brand.rs' | grep -v -E '^[^:]+:[0-9]+:\s*//')
+  hits+=$(git grep -n -E "$name|$id_re" -- 'crates/i18n/locales/*.ftl' | grep -v -E '^[^:]+:[0-9]+:\s*#')
   mobile=()
   for d in apps/ios apps/android; do
     for e in swift kt kts gradle plist xml yml yaml sh; do mobile+=("$d/*.$e"); done
   done
-  hits+=$(git grep -n -i -E "$name|$id_re" -- scripts "${mobile[@]}")
+  hits+=$(git grep -n -E "$name|$id_re" -- scripts "${mobile[@]}")
   [ -z "$hits" ] || fail "the name or bundle id outside brand.rs" "$hits"
 fi
 

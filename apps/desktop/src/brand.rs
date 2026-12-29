@@ -15,7 +15,7 @@ pub const BUNDLE_ID: &str = "daust.different";
 pub const ENV_PREFIX: &str = "READER";
 
 /// Where About's links go.
-pub const WEBSITE: &str = "https://utachicodes.github.io/different";
+pub const WEBSITE: &str = "https://different.utachi.website";
 pub const SOURCE: &str = "https://github.com/utachicodes/different";
 
 /// Who makes it, as About's foot names it, and where its wordmark goes.

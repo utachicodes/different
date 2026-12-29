@@ -32,6 +32,7 @@
 ## Pull requests
 
 - **Ask before pushing, opening a PR, or merging.** Never push a branch, open a pull request, or merge unless the user explicitly asks you to. A problem report, question, or UX discussion is not authorization to submit a PR or merge a branch. Passing checks do not make a change ready on their own; the person you are working for decides when to open a PR, and maintainers decide when to merge.
+- **Deployments:** `main` is the live site and `dev` the test site (Vercel, `vercel.json`); a push to `release` builds, signs and publishes the version in `apps/desktop/Cargo.toml` (`.github/workflows/release.yml`).
 - **Targeting `dev`:** `dev` takes no direct pushes and no merge commits. Rebase cleanly on `origin/dev`, run `scripts/guardrails.sh` and the affected tests/clippy before submitting, and squash-merge pull requests as `"Summary (#<PR>)"`.
 - **Affected checks:** run `cargo test` and `cargo clippy --workspace --all-targets -- -D warnings` for the crates you touched; `cargo clippy -p reader-desktop --no-default-features --target wasm32-unknown-unknown -- -D warnings` when the desktop app or core changes; mobile checks when core, FFI, Swift, Kotlin, or shared strings change (`scripts/build-android-libs.sh` or `cargo check -p reader-core -p reader-ops -p reader-ocr -p reader-export -p reader-ffi --target aarch64-linux-android`; `scripts/build-ios-xcframework.sh` + `apps/ios/generate.sh` + `ReaderUITests/SmokeTests` on macOS with Xcode). An FFI ABI bump is one above `dev`'s, with the iOS header and `Native.ABI` agreeing.
 

@@ -39,7 +39,7 @@ pub fn download_target() -> Option<&'static str> {
 
 /// The organization (and common name) on the certificate Azure Artifact Signing issues to DAUST,
 /// checked by name; a setup signed by anyone else isn't run.
-const SIGNER: &str = "Dakar American University of Science and Technology";
+const SIGNER: Option<&str> = reader_release::cli::windows::SIGNER;
 
 /// The `SetupProtocol` resource value of setups that take the app's native update arguments.
 const NATIVE_SETUP_PROTOCOL: &str = "2";
@@ -83,9 +83,10 @@ pub fn updates_disabled_by_policy() -> bool {
 
 pub fn finish_on_launch() {}
 
-/// The signature is checked on the downloaded setup (`stage`).
-pub fn check_signed(_: &Fetch, _url: &str, _target: &Target, _version: &str) -> Result<(), String> {
-    Ok(())
+/// Before the setup is fetched: the release's signed SHA256SUMS names it. Its own signature, once DAUST
+/// has a certificate, is checked on the download (`stage`).
+pub fn check_signed(fetch: &Fetch, url: &str, target: &Target, version: &str) -> Result<(), String> {
+    super::in_signed_sums(fetch, url, target, version, &format!("{}-setup-{version}-{}.exe", super::app(), TARGET.trim_end_matches("-setup")))
 }
 
 pub fn stage(_: &Fetch, setup: &Path, version: &str) -> Result<Staged, String> {
@@ -95,10 +96,12 @@ pub fn stage(_: &Fetch, setup: &Path, version: &str) -> Result<Staged, String> {
     Ok(Staged { setup: setup.to_path_buf(), root, native_update })
 }
 
-/// Whether `setup` carries DAUST's valid Authenticode signature and is `version`'s: the manifest
-/// isn't signed, so an older signed setup mustn't pass for the new one.
+/// Whether `setup` is `version`'s, and carries DAUST's valid Authenticode signature once there's a
+/// certificate: the manifest isn't signed, so an older setup mustn't pass for the new one.
 fn verify_setup(setup: &Path, version: &str) -> Result<(), String> {
-    crate::portable::signed_by(setup, SIGNER).map_err(|e| format!("the update isn't signed by DAUST: {e}"))?;
+    if let Some(signer) = SIGNER {
+        crate::portable::signed_by(setup, signer).map_err(|e| format!("the update isn't signed by DAUST: {e}"))?;
+    }
     match product_version(setup) {
         Some(v) if v == version => Ok(()),
         other => Err(format!("the update is the setup of {}, not of {version}", other.as_deref().unwrap_or("no version"))),
@@ -208,15 +211,15 @@ pub fn install(staged: &Staged, relaunch: bool) -> Result<bool, String> {
 mod tests {
     use super::*;
 
-    /// Only a setup with DAUST's valid Authenticode signature, of the offered version, is run (a
+    /// Only a setup of the offered version is run, and with a certificate set only one it signed (a
     /// security check: the manifest isn't signed). An unsigned program is refused, and so is
     /// Windows' own (signed in a catalog, not by DAUST); a version is read from the resource.
     #[test]
-    fn only_dausts_signature_passes() {
+    fn only_the_releases_setup_passes() {
         let unsigned = std::env::current_exe().unwrap();
-        assert!(verify_setup(&unsigned, "9.9.9").unwrap_err().contains("signed"));
+        assert!(verify_setup(&unsigned, "9.9.9").is_err());
         let windows = PathBuf::from(std::env::var_os("SystemRoot").unwrap()).join(r"System32\cmd.exe");
-        assert!(verify_setup(&windows, "9.9.9").unwrap_err().contains("signed"));
+        assert!(verify_setup(&windows, "9.9.9").is_err());
         assert!(product_version(&windows).is_some_and(|v| v.starts_with("10.")));
         assert!(version_string(&windows, "SetupProtocol").is_none());
     }

@@ -57,7 +57,7 @@ fn https(user_agent: &str, max_time: Duration) -> Command {
     c
 }
 
-/// curl's own words for a failure ("Could not resolve host: utachicodes.github.io"), without its name.
+/// curl's own words for a failure ("Could not resolve host: different.utachi.website"), without its name.
 fn failure(stderr: &[u8], status: std::process::ExitStatus) -> String {
     let text = String::from_utf8_lossy(stderr);
     let line = text.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or_default().trim();

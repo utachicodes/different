@@ -11,6 +11,10 @@
 
 mod keys;
 mod pages;
+#[cfg(feature = "fs")]
+mod providers;
+#[cfg(feature = "fs")]
+pub(crate) use providers::poll_provider;
 
 use crate::app::App;
 use reader_i18n::t;
@@ -38,13 +42,15 @@ static GROUPS: &[&[Page]] = &[
     &[pages::GENERAL, pages::APPEARANCE, #[cfg(feature = "agents")] crate::sounds::SETTINGS, keys::PAGE],
     #[cfg(feature = "agents")]
     &[crate::agents::SETTINGS],
-    &[crate::plugins::settings::PAGE, pages::TEXT_RECOGNITION, pages::TROUBLESHOOTING],
+    &[crate::plugins::settings::PAGE, pages::TEXT_RECOGNITION, #[cfg(feature = "fs")] pages::SIGNATURES, pages::TROUBLESHOOTING],
     &[pages::ABOUT],
 ];
 
 #[derive(Default)]
 pub struct Settings {
     pub open: bool,
+    #[cfg(feature = "fs")]
+    provider: Option<providers::Draft>,
     /// The page open (and opened next time); none: the first.
     page: Option<&'static str>,
     /// The shortcuts' search field.
@@ -55,6 +61,15 @@ pub struct Settings {
     notice: Option<Notice>,
     /// Under the settings file: why an import or export failed.
     pub(crate) file_note: Option<String>,
+    /// The custom page colours editor is showing (Change page colours…, or the global choice).
+    pub(crate) custom_colours_open: bool,
+    /// The custom paper and text hex drafts.
+    pub(crate) paper_hex: TextEdit,
+    pub(crate) ink_hex: TextEdit,
+    pub(crate) paper_error: bool,
+    pub(crate) ink_error: bool,
+    /// Whether the colour drafts were filled from the preferences at least once.
+    pub(crate) page_colours_synced: bool,
 }
 
 struct Notice {
@@ -78,6 +93,20 @@ impl Settings {
     /// The page remembered, if it's still one.
     pub fn restore(&mut self, id: &str) {
         self.page = all().find(|p| p.id == id).map(|p| p.id);
+    }
+
+    /// Fill the custom colour drafts from the preferences without disturbing an errored field
+    /// unless `force` is set (opening or closing Settings, or picking a swatch).
+    pub(crate) fn sync_page_colours(&mut self, paper: [u8; 3], ink: [u8; 3], force: bool) {
+        if force || !self.page_colours_synced || !self.paper_error {
+            self.paper_hex.replace_text(reader_core::format_hex_rgb(paper));
+            self.paper_error = false;
+        }
+        if force || !self.page_colours_synced || !self.ink_error {
+            self.ink_hex.replace_text(reader_core::format_hex_rgb(ink));
+            self.ink_error = false;
+        }
+        self.page_colours_synced = true;
     }
 }
 
@@ -107,6 +136,7 @@ pub fn open(s: &mut App, tx: &mut Tx) {
         return;
     }
     s.settings.open = true;
+    s.settings.sync_page_colours(s.page_prefs.custom_paper, s.page_prefs.custom_ink, true);
     crate::edit::stamping::settings_opened(s);
     crate::synctex::settings_opened(s);
     crate::default_app::refresh();
@@ -118,6 +148,14 @@ pub fn open(s: &mut App, tx: &mut Tx) {
     }
     tx.scroll_to_instant("settings-scroll", 0.0, 0.0);
     focus_page(s, tx);
+}
+
+/// View ▸ Page appearance ▸ Change page colours…: Settings on Appearance with the custom colour
+/// editor showing, without changing the global page appearance.
+pub fn open_page_colours(s: &mut App, tx: &mut Tx) {
+    s.settings.custom_colours_open = true;
+    s.settings.sync_page_colours(s.page_prefs.custom_paper, s.page_prefs.custom_ink, true);
+    open_at(s, pages::APPEARANCE.id, tx);
 }
 
 /// Keyboard shortcuts (the ≡ menu, the app menu, Ctrl+?): Settings open on that page, the keyboard
@@ -158,8 +196,12 @@ pub fn leave(s: &mut App, tx: &mut Tx) {
 
 pub fn close(s: &mut App) {
     s.settings.open = false;
+    #[cfg(feature = "fs")]
+    { s.settings.provider = None; }
+    s.settings.custom_colours_open = false;
     s.settings.recording = None;
     s.settings.notice = None;
+    s.settings.sync_page_colours(s.page_prefs.custom_paper, s.page_prefs.custom_ink, true);
 }
 
 /// A key while a chord is being typed: the chord, or Esc to stop (`keys::record`).
@@ -208,6 +250,8 @@ fn go(s: &mut App, id: &'static str, tx: &mut Tx) -> bool {
     s.settings.recording = None;
     s.settings.notice = None;
     if changed {
+        #[cfg(feature = "fs")]
+        { s.settings.provider = None; }
         tx.scroll_to_instant("settings-scroll", 0.0, 0.0);
     }
     tx.instant();

@@ -2,7 +2,7 @@ import PhotosUI
 import SwiftUI
 
 extension EnvironmentValues {
-    @Entry var darkPages = false
+    @Entry var pageTheme = PageTheme.original
 }
 
 /// A document's screen: the pages, with the bars and sheets around them. The top bar has Share,
@@ -27,10 +27,45 @@ struct ReaderScreen: View {
     @SceneStorage("sidebar") private var sidebarShown = true
     /// The sidebar's width as dragged, for the window (shown as it fits: `sidebarWidth`).
     @SceneStorage(DocumentSidebar.widthKey) private var sidebarAsked = Double(DocumentSidebar.width)
-    @AppStorage(Tiles.darkPagesKey) private var defaultDarkPages = false
-    private var darkPages: Bool { session.darkPagesOverride ?? defaultDarkPages }
-    private var darkPagesOn: Binding<Bool> {
-        Binding(get: { darkPages }, set: { session.darkPagesOverride = $0 == defaultDarkPages ? nil : $0 })
+    @AppStorage(PageThemePrefs.themeKey) private var themeRaw = ""
+    @AppStorage(PageThemePrefs.legacyDarkKey) private var legacyDark = false
+    @AppStorage(PageThemePrefs.paperKey) private var paperRaw = ""
+    @AppStorage(PageThemePrefs.inkKey) private var inkRaw = ""
+    @AppStorage(PageThemePrefs.keepImagesKey) private var keepImagesStored = true
+    /// Bumped on PageThemePrefs.didChange so changes saved elsewhere land in the same frame.
+    @State private var prefsTick = 0
+    /// The global default appearance: @AppStorage observes its keys, the prefs read the fresh values.
+    private var defaultAppearance: PageAppearance {
+        _ = themeRaw; _ = legacyDark
+        return PageThemePrefs.appearance
+    }
+    /// The custom pair and image switch, observed through @AppStorage so edits update live.
+    private var customPaper: UInt32 {
+        _ = paperRaw
+        return PageThemePrefs.customPaper
+    }
+    private var customInk: UInt32 {
+        _ = inkRaw
+        return PageThemePrefs.customInk
+    }
+    private var keepImages: Bool {
+        _ = keepImagesStored
+        return PageThemePrefs.keepImages
+    }
+    private var defaultPageTheme: PageTheme {
+        _ = prefsTick
+        return defaultAppearance.resolve(appDark: scheme == .dark, paper: customPaper, ink: customInk, keepImages: keepImages)
+    }
+    private var pageTheme: PageTheme {
+        _ = prefsTick
+        if let preset = session.pageThemeOverride {
+            return preset.resolve(paper: customPaper, ink: customInk, keepImages: keepImages)
+        }
+        return defaultPageTheme
+    }
+    /// Any open document pinned to Custom: its Settings editor shows too.
+    private var anyDocumentUsesCustom: Bool {
+        session.pageThemeOverride == .custom || (tabs?.sessions.values.contains { $0.pageThemeOverride == .custom } ?? false)
     }
     /// Dim original pages only, keeping the preference when switching paper.
     @AppStorage("dim-pages") private var dimmed = false
@@ -59,7 +94,6 @@ struct ReaderScreen: View {
     @State private var readingPanelShown = false
     @State private var readingPanelHeight: CGFloat = 300
     @State private var contentsShown = false
-    @State private var exportShown = false
     @State private var photo: PhotosPickerItem?
     /// The screen's width, for whether the iPad's tools fit with their words.
     @State private var width: CGFloat = 0
@@ -99,14 +133,12 @@ struct ReaderScreen: View {
     // Xcode 27, and Xcode 26's gave up ("unable to type-check this expression in reasonable time").
     var body: some View {
         sharing
-            .environment(\.darkPages, darkPages)
-            .onChange(of: defaultDarkPages) { _, dark in
-                if session.darkPagesOverride == dark { session.darkPagesOverride = nil }
-            }
+            .environment(\.pageTheme, pageTheme)
+            .onReceive(NotificationCenter.default.publisher(for: PageThemePrefs.didChange)) { _ in prefsTick &+= 1 }
             .onChange(of: readingStyle) { _, s in s.save() }
             // Another tab's document: what this screen had open over the last one goes.
             .onChange(of: ObjectIdentifier(session)) {
-                (asking, renaming, pagesShown, readingPanelShown, contentsShown, exportShown, goToText) = (false, false, false, false, false, false, "")
+                (asking, renaming, pagesShown, readingPanelShown, contentsShown, goToText) = (false, false, false, false, false, "")
             }
             // Picked for a tool on Home: on once the pages are here (a sheet asked for while the reader is still
             // being pushed doesn't come).
@@ -200,7 +232,7 @@ struct ReaderScreen: View {
                         if session.searchShown, session.searched {
                             // What a replace did, the replace row (its chevron opens it), then the count.
                             if let n = session.replaceNotice { ReplaceNoticePill(notice: n, session: session).frame(maxWidth: 640).id(n.id) }
-                            if session.replaceShown, session.editing != nil { ReplaceBar(session: session).frame(maxWidth: 640) }
+                            if session.replaceShown, session.isEditable { ReplaceBar(session: session).frame(maxWidth: 640) }
                             SearchBar(session: session)
                         }
                         if !session.chromeHidden {
@@ -228,6 +260,9 @@ struct ReaderScreen: View {
                     if ownTitle, !session.searchShown, !session.chromeHidden { Menu { renameItem } label: { ReaderTitle(session: session) }.buttonStyle(.plain) }
                     if session.searchShown, !session.chromeHidden { SearchPanel(session: session, covered: readingPanelShown) { searchHeight = $0 }.frame(maxWidth: 560) }
                     if session.repaired, !session.chromeHidden { RepairedBanner(session: session) }
+                    if !session.isEditable, !session.isPdf, !session.readOnlyDismissed, !session.chromeHidden {
+                        ReadOnlyBanner(session: session) { session.readOnlyDismissed = true }
+                    }
                     // A document that asks to open as a presentation: Present offered, for this time.
                     if session.presentOffered, !session.chromeHidden, !session.searchShown { PresentNotice(session: session) }
                     if !session.chromeHidden { ScriptsNotice.Slot(scripts: session.scripts) }
@@ -303,7 +338,7 @@ struct ReaderScreen: View {
         }
         // Undo beside Search wherever the document can be edited: always there (it says so
         // when there's nothing to undo), never greyed. Redo is in ⋯.
-        if session.editing != nil, !session.readingText {
+        if session.isEditable, !session.readingText {
             ToolbarItem(placement: .topBarTrailing) {
                 Button(Strings.undo, systemImage: "arrow.uturn.backward") { session.undoOrSay() }
                     .accessibilityIdentifier("undo")
@@ -418,9 +453,14 @@ struct ReaderScreen: View {
         editing
             .sheet(isPresented: $session.resultsShown) { ResultsSheet(session: session) }
             .sheet(isPresented: $pagesShown) { PagesSheet(session: session) }
+            // Change page colours…: Settings with the custom colour editor open; it changes no preset.
+            .sheet(isPresented: $session.settingsShown) {
+                SettingsView(revealCustomColours: true, anyDocumentUsesCustom: anyDocumentUsesCustom)
+                    .presentationSizing(.page)
+            }
             // Share's export: its progress over the reader (the Export sheet's is in its button).
             .overlay { if let job = session.exporting, !job.toFiles { ExportProgress(job: job) { session.cancelExport() } } }
-            .sheet(isPresented: $exportShown) { ExportSheet(session: session) }
+            .sheet(isPresented: $session.exportShown) { ExportSheet(session: session) }
             .sheet(item: $session.reducing) { ReduceSheet(model: $0, folder: session.revealable ? session.url.deletingLastPathComponent() : nil) }
             // Share on the phone (the iPad's is a popover by its button).
             .sheet(isPresented: Binding(get: { !shareInBar && session.shareShown }, set: { session.shareShown = $0 })) {
@@ -546,13 +586,19 @@ struct ReaderScreen: View {
             }
             Section {
                 ControlGroup {
-                    Button(Strings.exportMenu, systemImage: "arrow.up.doc") { exportShown = true }
+                    if session.canConvertToPdf {
+                        Button(Strings.convertToPdf, systemImage: "doc.badge.arrow.up") { session.convertToPdf() }
+                            .accessibilityIdentifier("convert-to-pdf")
+                    }
+                    Button(Strings.exportMenu, systemImage: "arrow.up.doc") { session.showExport() }
                     // The iPad's Share is in the top bar (unless Mute took its place).
                     if !shareInBar {
                         Button(Strings.share, systemImage: "square.and.arrow.up") { session.shareShown = true }
                     }
-                    Button(Strings.printDialog, systemImage: "printer") { session.print() }
-                    if session.editing != nil {
+                    if session.isPdf || session.canConvertToPdf {
+                        Button(Strings.printDialog, systemImage: "printer") { session.print() }
+                    }
+                    if session.isEditable {
                         Button(Strings.reduceFileSize, systemImage: "arrow.down.right.and.arrow.up.left") { session.beginReducing() }
                             .accessibilityIdentifier("reduce-open")
                     }
@@ -568,7 +614,7 @@ struct ReaderScreen: View {
             }
             // The iPad's tool group has no Add: what it holds is here, one row (five would push the
             // menu past its height).
-            if regular, !session.readingText {
+            if regular, !session.readingText, session.isEditable {
                 Section { Menu(Strings.add, systemImage: "plus.circle") { AddItems(session: session) } }
             }
             if !readingInBar || !session.readingText {
@@ -577,14 +623,35 @@ struct ReaderScreen: View {
                         Toggle(isOn: readingOn) { Label(Strings.readingMode, systemImage: "doc.plaintext") }
                     }
                     if !session.readingText {
-                        Toggle(isOn: darkPagesOn) { Label(Strings.darkPages, systemImage: "moon") }
-                            .accessibilityIdentifier("dark-pages")
-                        if !darkPages {
+                        if !pageTheme.isDark {
                             Toggle(isOn: $dimmed) { Label(Strings.dimPages, systemImage: "sun.min") }
                         }
                         // Notes' markers on the pages (highlights stay: they're the page's marks).
                         Toggle(isOn: $showNotes) { Label(Strings.showNotes, systemImage: "text.bubble") }
                     }
+                }
+                // Per-tab page appearance: a radio group of its own, outside any ControlGroup.
+                if !session.readingText {
+                    Menu {
+                        Button {
+                            session.pageThemeOverride = nil
+                        } label: {
+                            if session.pageThemeOverride == nil { Label(Strings.pageAppearanceUseDefault, systemImage: "checkmark") } else { Text(Strings.pageAppearanceUseDefault) }
+                        }
+                        Divider()
+                        ForEach(PagePreset.allCases) { preset in
+                            Button {
+                                session.pageThemeOverride = preset
+                            } label: {
+                                if session.pageThemeOverride == preset { Label(preset.name, systemImage: "checkmark") } else { Text(preset.name) }
+                            }
+                        }
+                        Divider()
+                        Button(Strings.pageAppearanceChangeColours, systemImage: "paintpalette") { session.settingsShown = true }
+                    } label: {
+                        Label(Strings.pageAppearance, systemImage: "circle.lefthalf.filled")
+                    }
+                    .accessibilityIdentifier("page-appearance")
                 }
             }
             // Complementary toggles in a ControlGroup rather than .pickerStyle(.palette): iOS 26's
@@ -629,8 +696,8 @@ private struct ToolGroup: ViewModifier {
             content
                 .toolbar(id: "tools") {
                     // While reading, the page tools step aside (the design's bar: Page, Aa, Search, ⋯); Text
-                    // stays where the reader put it, to go back.
-                    if !session.readingText {
+                    // stays where the reader put it, to go back. A read-only document has no page tools.
+                    if !session.readingText, session.isEditable {
                         ToolbarItem(id: "highlight", placement: .secondaryAction) {
                             tool(Strings.highlight, "highlighter", on: session.highlighting) { session.toggleHighlight() }
                                 .accessibilityIdentifier("tool-highlight")
@@ -669,7 +736,7 @@ private struct ToolGroup: ViewModifier {
                         .toggleStyle(.button)
                         .accessibilityLabel(Strings.readingMode)
                     }
-                    if !session.readingText {
+                    if !session.readingText, session.isEditable {
                         ToolbarItem(id: "scan", placement: .secondaryAction, showsByDefault: false) {
                             tool(Strings.scanPages, "doc.viewfinder") { session.onScan?() }
                         }
@@ -704,6 +771,7 @@ private struct ToolGroup: ViewModifier {
 /// pages steps through what it found.
 private struct SearchPanel: View {
     @Bindable var session: ReaderSession
+    @Environment(\.colorScheme) private var scheme
     /// A panel came up over the pages (Aa's): the keyboard goes, or it would hide it.
     var covered = false
     /// The field's height, for the pages' room under it.
@@ -732,7 +800,7 @@ private struct SearchPanel: View {
             .padding(.trailing, 2)
             .surface(in: .capsule, interactive: true)
             .onGeometryChange(for: CGFloat.self, of: { $0.size.height }, action: fieldHeight)
-            let found = focused ? session.commands(matching: session.query) : []
+            let found = focused ? session.commands(matching: session.query, appDark: scheme == .dark) : []
             if !found.isEmpty {
                 VStack(alignment: .leading, spacing: 0) {
                     Text(Strings.commands)
@@ -873,7 +941,7 @@ private struct SearchBar: View {
     var body: some View {
         HStack(spacing: 4) {
             // The replace row's chevron first, as the desktop's find bar, where the document can be edited.
-            if session.editing != nil {
+            if session.isEditable {
                 StepButton(label: Strings.replaceToggle, symbol: session.replaceShown ? "chevron.down" : "chevron.right") { session.replaceShown.toggle() }
                     .accessibilityIdentifier("replace-toggle")
             }
@@ -893,7 +961,7 @@ private struct SearchBar: View {
             }
             .monospacedDigit()
             .font(.subheadline)
-            .padding(.leading, session.editing != nil ? 0 : 16)
+            .padding(.leading, session.isEditable ? 0 : 16)
             .accessibilityIdentifier("search-count")
             .accessibilityAddTraits(.updatesFrequently)
             .accessibilityShowsLargeContentViewer()
@@ -905,7 +973,7 @@ private struct SearchBar: View {
         }
         .dynamicTypeSize(...DynamicTypeSize.xxLarge)
         .frame(minHeight: 44)
-        .padding(.leading, session.editing != nil ? 4 : 0)
+        .padding(.leading, session.isEditable ? 4 : 0)
         .padding(.trailing, session.hitCount > 0 ? 4 : 16)
         // Taps anywhere on the bar stay on it; none fall through to the page (which hides the bars).
         .contentShape(.capsule)
@@ -1087,12 +1155,54 @@ private struct RepairedBanner: View {
             Text(Strings.close).lineLimit(stacked ? nil : 1).fixedSize(horizontal: false, vertical: stacked).frame(maxWidth: stacked ? .infinity : nil)
         }
         .buttonStyle(.glass)
-        if session.editing != nil {
+        if session.isEditable {
             Button { session.repaired = false; session.saveCopy() } label: {
                 Text(Strings.saveCopy).lineLimit(stacked ? nil : 1).fixedSize(horizontal: false, vertical: stacked).frame(maxWidth: stacked ? .infinity : nil).onPrimaryInk()
             }
             .buttonStyle(.glassProminent)
             .primaryTint()
+        }
+    }
+}
+
+/// A read-only non-PDF: said under the top bar, with Convert to PDF… when the format can be
+/// converted; Close puts the notice away for this document.
+private struct ReadOnlyBanner: View {
+    let session: ReaderSession
+    let dismiss: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(Strings.formatReadOnlyNotice(session.formatName))
+                .font(.subheadline)
+                .fixedSize(horizontal: false, vertical: true)
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 8) {
+                    Spacer()
+                    buttons(stacked: false)
+                }
+                VStack(spacing: 8) { buttons(stacked: true) }
+            }
+        }
+        .padding(16)
+        .frame(maxWidth: 520)
+        .surface(in: .rect(cornerRadius: 24))
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("read-only-notice")
+    }
+
+    @ViewBuilder private func buttons(stacked: Bool) -> some View {
+        Button(action: dismiss) {
+            Text(Strings.close).lineLimit(stacked ? nil : 1).fixedSize(horizontal: false, vertical: stacked).frame(maxWidth: stacked ? .infinity : nil)
+        }
+        .buttonStyle(.glass)
+        if session.canConvertToPdf {
+            Button { session.convertToPdf() } label: {
+                Text(Strings.convertToPdf).lineLimit(stacked ? nil : 1).fixedSize(horizontal: false, vertical: stacked).frame(maxWidth: stacked ? .infinity : nil).onPrimaryInk()
+            }
+            .buttonStyle(.glassProminent)
+            .primaryTint()
+            .accessibilityIdentifier("read-only-convert")
         }
     }
 }

@@ -12,7 +12,9 @@ extension FocusedValues {
 struct ReaderCommands: Commands {
     @FocusedValue(\.reader) private var session
     @FocusedValue(\.tabs) private var tabs
-    @AppStorage(Tiles.darkPagesKey) private var defaultDarkPages = false
+    @Environment(\.colorScheme) private var scheme
+
+    private var appDark: Bool { PageThemePrefs.appDark(systemDark: scheme == .dark) }
 
     var body: some Commands {
         // Save, the only thing that writes the file (leaving keeps the edits in the journal).
@@ -39,7 +41,7 @@ struct ReaderCommands: Commands {
                 Button(Strings.deletePages) { if let s = session, !s.selectedPages.isEmpty { s.deletePages(s.targetPages) } }
                     .keyboardShortcut(.delete)
             }
-            .disabled(session?.editing == nil)
+            .disabled(session?.isEditable != true)
         }
         CommandGroup(after: .textEditing) {
             Section {
@@ -51,7 +53,7 @@ struct ReaderCommands: Commands {
                     .keyboardShortcut("g", modifiers: [.command, .shift])
                 // The desktop's key; pressed again with the row open, it closes it.
                 Button(Strings.replaceMenu) {
-                    guard let s = session, s.editing != nil else { return }
+                    guard let s = session, s.isEditable else { return }
                     if s.searchShown, s.replaceShown { s.replaceShown = false } else { s.searchShown = true; s.replaceShown = true }
                 }
                 .keyboardShortcut("f", modifiers: [.command, .option])
@@ -64,8 +66,17 @@ struct ReaderCommands: Commands {
                 Toggle(Strings.readingMode, isOn: Binding(get: { session?.readingText ?? false }, set: { session?.setReadingText($0) }))
                     .keyboardShortcut("r", modifiers: [.command, .option])
                 if let session, !session.readingText {
-                    Toggle(Strings.darkPages, isOn: session.darkPagesBinding(defaultDarkPages))
+                    Toggle(Strings.pageAppearanceDark, isOn: session.darkBinding(appDark: appDark))
                         .keyboardShortcut("d", modifiers: [.command, .shift])
+                    Menu(Strings.pageAppearance) {
+                        Toggle(Strings.pageAppearanceUseDefault, isOn: session.pagePresetBinding(nil))
+                        Divider()
+                        ForEach(PagePreset.allCases) { preset in
+                            Toggle(preset.name, isOn: session.pagePresetBinding(preset))
+                        }
+                        Divider()
+                        Button(Strings.pageAppearanceChangeColours) { session.settingsShown = true }
+                    }
                 }
                 // While reading, the text's size (Aa's) a step; on the pages, the zoom.
                 Button(Strings.zoomIn) { if let s = session, s.readingText { s.nudgeReadingSize(1) } else { session?.surface?.zoom(.zoomIn) } }
@@ -131,54 +142,80 @@ struct ReaderCommand: Identifiable {
 }
 
 extension ReaderSession {
-    fileprivate func darkPagesBinding(_ preferred: Bool) -> Binding<Bool> {
-        Binding(get: { self.darkPagesOverride ?? preferred }, set: { self.darkPagesOverride = $0 == preferred ? nil : $0 })
+    /// The shortcut: back to the default when its result already is the default.
+    fileprivate func toggleDark(appDark: Bool) {
+        let theme = PageThemePrefs.resolve(override: pageThemeOverride, appDark: appDark)
+        let fallback = PageThemePrefs.defaultTheme(appDark: appDark)
+        if theme.isDark {
+            pageThemeOverride = fallback.isDark ? .original : nil
+        } else {
+            pageThemeOverride = fallback.isDark ? nil : .dark
+        }
+    }
+
+    fileprivate func darkBinding(appDark: Bool) -> Binding<Bool> {
+        Binding(
+            get: { PageThemePrefs.resolve(override: self.pageThemeOverride, appDark: appDark).isDark },
+            set: { _ in self.toggleDark(appDark: appDark) }
+        )
+    }
+
+    /// A radio choice in the Page appearance submenu: picking always pins the preset; only
+    /// Use default (nil) unpins.
+    fileprivate func pagePresetBinding(_ preset: PagePreset?) -> Binding<Bool> {
+        Binding(
+            get: { self.pageThemeOverride == preset },
+            set: { on in if on { self.pageThemeOverride = preset } }
+        )
     }
 
     /// The commands that can run now, the desktop's order.
-    func commands() -> [ReaderCommand] {
+    func commands(appDark: Bool) -> [ReaderCommand] {
         let selected = surface?.hasSelection ?? false
         var all: [ReaderCommand] = []
         func add(_ id: String, _ title: String, _ symbol: String, _ run: @escaping @MainActor () -> Void) {
             all.append(ReaderCommand(id: id, title: title, symbol: symbol, run: run))
         }
-        if editState.canUndo { add("undo", Strings.undo, "arrow.uturn.backward") { self.undo() } }
-        if editState.canRedo { add("redo", Strings.redo, "arrow.uturn.forward") { self.redo() } }
-        add("highlight", Strings.highlight, "highlighter") { self.toggleHighlight() }
-        if selected {
-            add("underline", Strings.underline, "underline") { _ = self.surface?.markSelection(.underline) }
-            add("strike-through", Strings.strike, "strikethrough") { _ = self.surface?.markSelection(.strike) }
-            add("edit-text", Strings.editText, "character.cursor.ibeam") { _ = self.surface?.editSelectedText() }
-        }
-        add("note", Strings.addNote, "note.text") { self.place(.note) }
-        add("draw", Strings.draw, "pencil.tip.crop.circle") { self.draw(true) }
-        add("text-box", Strings.addTextBox, "character.textbox") { self.place(.textBox) }
-        add("sign", Strings.sign, "signature") { self.sign() }
-        add("image", Strings.addImage, "photo") { self.imagePicking = true }
-        add("stamps", Strings.stamps, "seal") { self.openStamps() }
-        add("stamp", Strings.watermark, "drop") { self.stamping = StampEntry() }
-        add("scan", Strings.scanPages, "doc.viewfinder") { self.onScan?() }
-        add("rotate-left", Strings.rotateLeft, "rotate.left") { self.rotatePages(self.targetPages, by: -90) }
-        add("rotate-right", Strings.rotateRight, "rotate.right") { self.rotatePages(self.targetPages, by: 90) }
-        add("insert-blank-page", Strings.insertBlankPage, "doc.badge.plus") { self.insertBlankPage() }
-        add("extract", Strings.extractPages, "doc.badge.arrow.up") { self.extractPages(self.targetPages) }
-        if !selectedPages.isEmpty {
-            add("duplicate-pages", Strings.duplicatePages, "plus.square.on.square") { self.duplicatePages(self.targetPages) }
-            add("delete-pages", Strings.deletePages, "trash") { self.deletePages(self.targetPages) }
+        if isEditable {
+            if editState.canUndo { add("undo", Strings.undo, "arrow.uturn.backward") { self.undo() } }
+            if editState.canRedo { add("redo", Strings.redo, "arrow.uturn.forward") { self.redo() } }
+            add("highlight", Strings.highlight, "highlighter") { self.toggleHighlight() }
+            if selected {
+                add("underline", Strings.underline, "underline") { _ = self.surface?.markSelection(.underline) }
+                add("strike-through", Strings.strike, "strikethrough") { _ = self.surface?.markSelection(.strike) }
+                add("edit-text", Strings.editText, "character.cursor.ibeam") { _ = self.surface?.editSelectedText() }
+            }
+            add("note", Strings.addNote, "note.text") { self.place(.note) }
+            add("draw", Strings.draw, "pencil.tip.crop.circle") { self.draw(true) }
+            add("text-box", Strings.addTextBox, "character.textbox") { self.place(.textBox) }
+            add("sign", Strings.sign, "signature") { self.sign() }
+            add("image", Strings.addImage, "photo") { self.imagePicking = true }
+            add("stamps", Strings.stamps, "seal") { self.openStamps() }
+            add("stamp", Strings.watermark, "drop") { self.stamping = StampEntry() }
+            add("scan", Strings.scanPages, "doc.viewfinder") { self.onScan?() }
+            add("rotate-left", Strings.rotateLeft, "rotate.left") { self.rotatePages(self.targetPages, by: -90) }
+            add("rotate-right", Strings.rotateRight, "rotate.right") { self.rotatePages(self.targetPages, by: 90) }
+            add("insert-blank-page", Strings.insertBlankPage, "doc.badge.plus") { self.insertBlankPage() }
+            add("extract", Strings.extractPages, "doc.badge.arrow.up") { self.extractPages(self.targetPages) }
+            if !selectedPages.isEmpty {
+                add("duplicate-pages", Strings.duplicatePages, "plus.square.on.square") { self.duplicatePages(self.targetPages) }
+                add("delete-pages", Strings.deletePages, "trash") { self.deletePages(self.targetPages) }
+            }
         }
         if !readingText {
-            add("dark-pages", Strings.darkPages, "moon") { self.darkPagesBinding(Tiles.defaultDarkPages).wrappedValue.toggle() }
+            add("dark-pages", Strings.pageAppearanceDark, "moon") { self.toggleDark(appDark: appDark) }
         }
         add("go-to-page", Strings.goToPage, "arrow.turn.down.right") { self.goToShown = true }
         add("copy-page-text", Strings.copyPageText, "doc.on.doc") { self.copyPageText() }
-        add("print", Strings.printDialog, "printer") { self.print() }
-        if editing != nil { add("reduce", Strings.reduceFileSize, "arrow.down.right.and.arrow.up.left") { self.beginReducing() } }
+        if canConvertToPdf { add("convert-to-pdf", Strings.convertToPdf, "doc.badge.arrow.up") { self.convertToPdf() } }
+        if isPdf || canConvertToPdf { add("print", Strings.printDialog, "printer") { self.print() } }
+        if isEditable { add("reduce", Strings.reduceFileSize, "arrow.down.right.and.arrow.up.left") { self.beginReducing() } }
         return all
     }
 
     /// The commands whose names have words starting with what's typed (each word typed, in any
     /// order), those starting with it first; a page number typed offers going there.
-    func commands(matching query: String) -> [ReaderCommand] {
+    func commands(matching query: String, appDark: Bool) -> [ReaderCommand] {
         let q = query.trimmingCharacters(in: .whitespaces).lowercased()
         guard !q.isEmpty else { return [] }
         var found: [ReaderCommand] = []
@@ -186,7 +223,7 @@ extension ReaderSession {
             found.append(ReaderCommand(id: "go-to-page", title: Strings.goToPageNumber(n), symbol: "arrow.turn.down.right") { self.go(to: .page(n - 1, nil)) })
         }
         let typed = q.split(separator: " ")
-        let matches = commands().filter { c in
+        let matches = commands(appDark: appDark).filter { c in
             let words = c.title.lowercased().split { !$0.isLetter && !$0.isNumber }
             return typed.allSatisfy { t in words.contains { $0.hasPrefix(t) } }
         }

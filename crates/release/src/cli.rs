@@ -227,7 +227,8 @@ pub fn verify(binary: &Path, id: &str) -> Result<(), String> {
 /// The platform's check of a release's CLI, beyond the signed checksums: DAUST's Authenticode.
 #[cfg(windows)]
 pub fn verify(binary: &Path, _id: &str) -> Result<(), String> {
-    windows::signed_by(binary, windows::SIGNER).map_err(|e| format!("the CLI isn't signed by DAUST: {e}"))
+    let Some(signer) = windows::SIGNER else { return Ok(()) };
+    windows::signed_by(binary, signer).map_err(|e| format!("the CLI isn't signed by DAUST: {e}"))
 }
 
 /// The platform's check of a release's CLI, beyond the signed checksums: Linux has no code
@@ -560,7 +561,7 @@ mod tests {
         let p = Platform { target: "linux-x64", name: "linux-x64", tarball: true, alone: false };
         let t = |size: u64| serde_json::json!({ "url": format!("/release/app/files/{}/f", "a".repeat(64)), "sha256": "a".repeat(64), "size": size });
         let full = serde_json::json!({ "linux-x64": t(9), "sha256sums": t(9), "sha256sums-sig": t(64) });
-        let url = "https://utachicodes.github.io/release/app/cli/stable.json";
+        let url = "https://different.utachi.website/release/app/cli/stable.json";
         assert_eq!(offer("app", "stable", url, &manifest("1.5.3", full.clone()), "1.5.2", p).unwrap().version, "1.5.3");
         assert!(offer("app", "stable", url, &manifest("1.5.2", full.clone()), "1.5.2", p).is_ok(), "the running release is offered too, for --check");
         assert!(offer("app", "dev", url, &manifest("1.5.3", full.clone()), "1.5.2", p).is_err(), "another channel's manifest");

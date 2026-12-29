@@ -164,7 +164,9 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
     #[cfg(target_arch = "wasm32")]
     edit::sign::graph::position(s,cx);
     launch::mark("app.view.first");
-    let dark = crate::appearance::dark(cx.system_dark());
+    let system_dark = cx.system_dark();
+    s.observed_system_dark.set(system_dark);
+    let dark = appearance::dark(system_dark);
     let insets = cx.chrome_insets();
     // The strip's width matters only while the tabs can't all have their full width.
     let fits = chrome::full_strip_w(s.tabs.len());
@@ -216,16 +218,16 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
                 if !images.is_empty() && (s.tabs.is_empty() || s.start_active()) {
                     edit::image_pages::new_document(s, &images);
                 }
-                let pdfs: Vec<std::path::PathBuf> = other.iter().filter(|f| files::is_pdf_file(f)).cloned().collect();
-                if !pdfs.is_empty() {
-                    for f in pdfs {
+                let docs: Vec<std::path::PathBuf> = other.iter().filter(|f| files::is_document_file(f)).cloned().collect();
+                if !docs.is_empty() {
+                    for f in docs {
                         s.open_path(f);
                     }
                 } else if images.is_empty()
                     && let Some(first) = other.into_iter().next()
                 {
-                    // Only non-PDF file(s) dropped: open the first so the viewer displays a clear
-                    // "This file isn't a PDF." (or folder/empty) error instead of failing silently.
+                    // Only non-document file(s) dropped: open the first so the viewer displays a
+                    // clear error instead of failing silently.
                     s.open_path(first);
                 }
             })
@@ -246,6 +248,26 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
         // Changing tab orientation replaces the body's parent. An exiting copy would
         // paint its old paper over the live page while the GPU slot has already moved.
         let body = rail::body(s, k, cx.window_size(), cx.layout_with("body", |r| r[1]).unwrap_or(chrome::titlebar_h(text_scale)), viewer::viewer(s, k, dark));
+        // Deliver OS theme flips in the same frame before painting so Follow app page appearance
+        // updates immediately even while the window is idle; omitted whenever already in sync.
+        let body = if system_dark != s.system_dark {
+            body.child(
+                rune::el()
+                    .key(format!("system-dark-sync-{}", system_dark as u8))
+                    .absolute(0.0, 0.0)
+                    .size(0.0, 0.0)
+                    .a11y_hidden()
+                    .on_mount(move |s: &mut App, tx: &mut Tx| {
+                        if s.set_system_dark(system_dark) {
+                            tx.instant();
+                        } else {
+                            tx.live_only();
+                        }
+                    }),
+            )
+        } else {
+            body
+        };
         files::drop_target(root.child(body.transition(rune::Transition::none())))
     };
     #[cfg(not(target_arch = "wasm32"))]
@@ -294,6 +316,8 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
     whats_new::dialog(s, k, &mut layer);
     // Connect OpenCode, as it goes (agents/connect.rs).
     agents::connect::dialog(s, k, cx.is_reduced_motion(), &mut layer);
+    #[cfg(feature = "agents")]
+    agents::handoff::dialog(s, k, &mut layer);
     recovery::dialog(s, k, &mut layer);
     recovery::failed_dialog(s, k, &mut layer);
     recovery::changed_dialog(s, k, &mut layer);
@@ -396,6 +420,7 @@ const FONTS: &[&[u8]] = &[];
 /// every hook exactly as the window does, without a compositor, a titlebar or a GPU warm-up. The
 /// runtime owns the app on its own thread (a `Runtime` is not `Send`).
 pub fn build_headless_app(size: (f32, f32)) -> rune::App<app::App> {
+    crate::config::apply_formats();
     let spec = AppSpec {
         setup: Some(app::setup),
         poll: Some(app::poll),
@@ -487,6 +512,7 @@ pub fn run() {
     // The interface's language is worked out beside the rest of the launch (`i18n::init` below).
     i18n::start();
     logs::init();
+    crate::config::apply_formats();
     launch::mark("logs.started");
     // Wayland app_id and X11 WM_CLASS: desktops match it to the .desktop entry and its icon.
     // Flatpak launches with the sandbox's app id; native packages use the bundle id.
@@ -552,6 +578,8 @@ pub fn run() {
         // driven by the keyboard throughout, as VS Code's and Chrome's are.
         .tab_visits_controls(true)
         .wheel_glide(app::smooth_scroll())
+        // Before the window is made, so its titlebar opens in the appearance chosen.
+        .color_scheme(appearance::chosen())
         // Standalone modifier key presses and releases reach `keymap::after` for lone-Alt menu
         // activation, distinguishing real presses from focus-in sync and inferred releases (#734).
         .modifier_keys()

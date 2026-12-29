@@ -1,53 +1,129 @@
-//! The app's appearance (Settings ▸ Appearance): light, as DAUST's own apps are, unless the person
-//! chooses dark or the system's. `appearance` in settings.toml: absent for light, "dark" or "system".
+//! The app's appearance (Settings ▸ Appearance): light (the default, as DAUST's own apps are), dark, or as
+//! the system is. `appearance` in settings.toml: "system" or "dark", absent for light.
+//!
+//! Kept here as a value the view reads each frame, as the theme colour is (theme_color.rs): a
+//! change shows whole on the next. Rune's own colour scheme sets only what the platform draws
+//! (the titlebar, menus and system dialogs), and `Cx::system_dark` stays the system's under it,
+//! so the view asks `dark` and the window is told apart (`apply`, from `poll`). The browser
+//! has no window to tell: there the page around the canvas follows (assets/web/appearance.js).
 
 use crate::app::App;
 use reader_i18n::t;
-use rune::{El, Tx};
+use rune::{ColorScheme, El, Tx};
 use rune_kit::{Kit, SegmentedControl};
+
+/// The setting's key in settings.toml.
+pub const KEY: &str = "appearance";
+
+/// The choices in the control's order, each with the setting's value (none: the default).
+const ALL: [(ColorScheme, Option<&str>); 3] = [(ColorScheme::System, Some("system")), (ColorScheme::Light, None), (ColorScheme::Dark, Some("dark"))];
+const DEFAULT: usize = 1;
+
+/// The choice, an index into `ALL`. Read from the file the first time it's asked for (`UNREAD`),
+/// again when the file changes (`reread`).
+#[cfg(not(test))]
 use std::sync::atomic::{AtomicU8, Ordering};
-
-const KEY: &str = "appearance";
-/// In the setting's order: 0 light, 1 dark, 2 the system's.
-const IDS: [&str; 3] = ["light", "dark", "system"];
-const UNREAD: u8 = u8::MAX;
+#[cfg(not(test))]
 static CHOSEN: AtomicU8 = AtomicU8::new(UNREAD);
+#[cfg(test)]
+thread_local! {
+    static CHOSEN: std::cell::Cell<u8> = const { std::cell::Cell::new(UNREAD) };
+}
+const UNREAD: u8 = u8::MAX;
 
-fn chosen() -> u8 {
-    match CHOSEN.load(Ordering::Relaxed) {
-        UNREAD => reread(),
-        n => n,
+#[cfg(not(test))]
+fn load() -> u8 {
+    CHOSEN.load(Ordering::Relaxed)
+}
+#[cfg(not(test))]
+fn swap(n: u8) -> u8 {
+    CHOSEN.swap(n, Ordering::Relaxed)
+}
+#[cfg(test)]
+fn load() -> u8 {
+    CHOSEN.with(|c| c.get())
+}
+#[cfg(test)]
+fn swap(n: u8) -> u8 {
+    CHOSEN.with(|c| {
+        let old = c.get();
+        c.set(n);
+        old
+    })
+}
+
+#[cfg(test)]
+pub(crate) fn reset_for_test() {
+    let _ = swap(UNREAD);
+}
+
+fn read_choice() -> usize {
+    let id = crate::config::string(KEY);
+    id.and_then(|id| ALL.iter().position(|(_, v)| *v == Some(id.as_str()))).unwrap_or(DEFAULT)
+}
+
+/// The choice's index in `ALL`: 0 = System, 1 = Light, 2 = Dark.
+pub fn index() -> usize {
+    match load() {
+        UNREAD => {
+            let n = read_choice();
+            let _ = swap(n as u8);
+            n
+        }
+        n => n.into(),
     }
 }
 
-/// The file's choice (settings.toml changed, or was imported); one this version doesn't know is light.
-pub fn reread() -> u8 {
-    let n = crate::config::string(KEY).and_then(|id| IDS.iter().position(|i| *i == id)).unwrap_or(0) as u8;
-    CHOSEN.store(n, Ordering::Relaxed);
-    n
+/// What was chosen.
+pub fn chosen() -> ColorScheme {
+    ALL[index()].0
 }
 
-/// Whether the interface is dark, the system's appearance being `system`.
-pub fn dark(system: bool) -> bool {
+/// Whether the app draws dark, when the system is `system_dark`.
+pub fn dark(system_dark: bool) -> bool {
     match chosen() {
-        0 => false,
-        1 => true,
-        _ => system,
+        ColorScheme::System => system_dark,
+        ColorScheme::Light => false,
+        ColorScheme::Dark => true,
     }
 }
 
-/// Settings ▸ Appearance's first row; it applies at once.
+/// The file's choice (settings.toml changed, or was imported); a value this version doesn't know
+/// is light, and kept. True only when the stored choice actually changed.
+pub fn reread() -> bool {
+    let n = read_choice() as u8;
+    let old = swap(n);
+    let old = if old == UNREAD { DEFAULT as u8 } else { old };
+    old != n
+}
+
+/// Choice `n`, kept in the file; the window and the view have it on the next frame, at once.
+pub fn set(s: &mut App, n: usize, tx: &mut Tx) {
+    let n = n.min(ALL.len() - 1);
+    let _ = swap(n as u8);
+    crate::config::set(KEY, ALL[n].1);
+    s.sync_color_scheme = true;
+    s.sync_app_dark();
+    tx.instant();
+}
+
+/// What's drawn around the view, told the choice: the window's own chrome, or the browser's page.
+pub fn apply(tx: &mut Tx) {
+    tx.set_color_scheme(chosen());
+    #[cfg(target_arch = "wasm32")]
+    page_appearance(ALL[index()].1.unwrap_or("light"));
+}
+
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen::prelude::wasm_bindgen(inline_js = "export function pageAppearance(value) { globalThis.__webAppearance?.(value); }")]
+extern "C" {
+    #[wasm_bindgen::prelude::wasm_bindgen(js_name = pageAppearance)]
+    fn page_appearance(value: &str);
+}
+
+/// Settings ▸ Appearance's first row.
 pub fn setting(k: &Kit) -> El {
-    let labels = [t::mobile_appearance_light(), t::mobile_appearance_dark(), t::mobile_appearance_system()];
-    let control = SegmentedControl::new(&labels, Some(usize::from(chosen())))
-        .fit()
-        .label(t::mobile_appearance())
-        .on_pick(|_: &mut App, i, tx: &mut Tx| {
-            CHOSEN.store(i as u8, Ordering::Relaxed);
-            crate::config::set(KEY, (i != 0).then(|| IDS[i]));
-            tx.instant();
-        })
-        .build(k)
-        .key("appearance-mode");
-    crate::settings::setting(k, "appearance-mode", t::mobile_appearance(), None, Some(control))
+    let labels = [t::mobile_appearance_system(), t::mobile_appearance_light(), t::mobile_appearance_dark()];
+    let control = SegmentedControl::new(&labels, Some(index())).fit().label(t::mobile_appearance()).on_pick(set).build(k).key("appearance-choice");
+    crate::settings::setting(k, "appearance-choice", t::mobile_appearance(), None, Some(control))
 }

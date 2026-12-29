@@ -7,7 +7,7 @@ use crate::session::{self, SavedTab, Session};
 use crate::tab::{Fit, OutlineRow, SearchMsg, Tab};
 use crate::tiles::{self, Shown};
 use reader_core::tabs::{TabGroup, TabLayout};
-use reader_core::{CancelToken, Document, FindEvent, FindRequest, OutlineItem, PageRenderer, PageTheme, Query, SearchOptions, Selection, TextPos, TileKey};
+use reader_core::{CancelToken, Document, FindEvent, FindRequest, OutlineItem, PageAppearance, PagePreset, PageRenderer, PageTheme, Query, SearchOptions, Selection, TextPos, TileKey};
 use rune::dirs::AppDirs;
 use rune::{TextEdit, Tx, Waker};
 use std::collections::{HashMap, HashSet};
@@ -19,11 +19,37 @@ use rune::time::Instant;
 use std::time::Duration;
 
 /// Bytes of rendered pixels the core keeps (previews and tiles together). Less on Windows, where
-/// most machines' GPU is integrated and draws from the same RAM.
-pub const RENDER_BUDGET: usize = if cfg!(windows) { 96 << 20 } else { 256 << 20 };
+/// most machines' GPU is integrated and draws from the same RAM, and in the browser, whose WASM
+/// heap never shrinks once grown.
+pub const RENDER_BUDGET: usize = if cfg!(any(windows, target_arch = "wasm32")) { 96 << 20 } else { 256 << 20 };
+/// Bytes of rendered pixels while the GPU draws settled visible pages: the CPU renderer keeps
+/// only thumbnails, previews and pages the GPU cannot draw.
+pub const RENDER_BUDGET_GPU: usize = if cfg!(windows) { 48 << 20 } else { 64 << 20 };
 /// Bytes of display lists (pages interpreted once per zoom), across all open documents. Less on
-/// Windows, as `RENDER_BUDGET`.
-pub const DISPLAY_LIST_BUDGET: usize = if cfg!(windows) { 96 << 20 } else { 256 << 20 };
+/// Windows and in the browser, as `RENDER_BUDGET`.
+pub const DISPLAY_LIST_BUDGET: usize = if cfg!(any(windows, target_arch = "wasm32")) { 96 << 20 } else { 256 << 20 };
+/// Bytes of display lists while the GPU draws visible pages: matches the core's single-page
+/// recording cap so large vector pages still record for the GPU.
+pub const DISPLAY_LIST_BUDGET_GPU: usize = if cfg!(windows) { 96 << 20 } else { 192 << 20 };
+/// Bytes of glyph bitmaps each render thread keeps.
+pub const GLYPH_BUDGET: usize = if cfg!(windows) || cfg!(target_arch = "wasm32") { 16 << 20 } else { 24 << 20 };
+/// Bytes of decoded images each render thread keeps.
+pub const DECODED_IMAGE_BUDGET: usize = if cfg!(windows) || cfg!(target_arch = "wasm32") { 16 << 20 } else { 24 << 20 };
+/// Bytes of GPU page scenes kept (visible and prefetched pages).
+pub const SCENE_BUDGET: usize = if cfg!(windows) { 64 << 20 } else { 128 << 20 };
+/// Bytes of rendered tiles left in the renderer's cache once the window rests; visible pages and
+/// wanted tiles are always kept above it.
+pub const REST_RENDER_BUDGET: usize = 16 << 20;
+/// Bytes of display lists left once the window rests; visible pages are always kept above it.
+pub const REST_DISPLAY_LIST_BUDGET: usize = 16 << 20;
+
+/// Bound the core's process-wide render caches to the desktop budgets. Called before the first
+/// page opens so the first renders already respect them.
+pub fn configure_budgets() {
+    reader_core::set_display_list_budget(DISPLAY_LIST_BUDGET);
+    reader_core::set_glyph_budget(GLYPH_BUDGET);
+    reader_core::set_decoded_image_budget(DECODED_IMAGE_BUDGET);
+}
 
 /// Maximum queued pages waiting on the background text-prefetch worker.
 #[cfg(feature = "threads")]
@@ -177,6 +203,14 @@ pub struct App {
     pub text_scale: f32,
     /// The system text scale the last view saw.
     pub observed_text_scale: std::cell::Cell<f32>,
+    /// The appearance changed: the window is told on the next `poll` (appearance.rs).
+    pub sync_color_scheme: bool,
+    /// The OS light/dark appearance last applied to page themes following the app.
+    pub system_dark: bool,
+    /// The OS light/dark appearance the last view saw (`Cx::system_dark`).
+    pub observed_system_dark: std::cell::Cell<bool>,
+    /// The page appearance preferences last read from settings.toml.
+    pub page_prefs: crate::tab::PageThemePrefs,
     pub waker: Option<Waker>,
     #[cfg(feature = "fs")]
     pub(crate) watcher: crate::files::watch::Watcher,
@@ -346,7 +380,7 @@ pub struct App {
     pub alt_tap: Option<crate::keymap::AltTap>,
     pub alt_carry: crate::keymap::AltCarry,
     pub window_focused: bool,
-    /// The renderer's byte budget now: `RENDER_BUDGET`, or in the grid what it shows (`tiles::sync`).
+    /// The renderer's byte budget now: `RENDER_BUDGET`, `RENDER_BUDGET_GPU` with the GPU, or in the grid what it shows (`tiles::sync`).
     pub render_budget: usize,
     /// The document and zoom (quantized scale) the view was last sharp at, once the renderer let
     /// go of its other zooms' tiles.
@@ -407,6 +441,7 @@ pub fn agents_prefs() -> [bool; 2] {
 
 pub const CLOSE_APP_ON_LAST_TAB: &str = "close-app-on-last-tab";
 pub const SMOOTH_SCROLL: &str = "smooth-scroll";
+pub const ARROW_KEY_NAVIGATION: &str = "arrow-key-navigation";
 
 /// Whether closing the last open tab quits the app instead of showing the start screen.
 /// Desktop only: a browser page cannot quit the browser (`Needs::Quit` in commands.rs).
@@ -424,6 +459,18 @@ pub fn set_close_app_on_last_tab(on: bool) {
 /// Reduce Motion also lands them at once).
 pub fn smooth_scroll() -> bool {
     crate::config::switch(SMOOTH_SCROLL).unwrap_or(true)
+}
+
+/// Whether Up and Down glide and Left and Right go to the previous or next page, rather than
+/// each arrow scrolling a line at once (off by default). The glide is the wheel's (`App::notch`),
+/// so Reduce Motion or `smooth-scroll = false` still lands it at once.
+pub fn arrow_key_navigation() -> bool {
+    crate::config::switch(ARROW_KEY_NAVIGATION).unwrap_or(false)
+}
+
+/// Turn arrow key navigation on or off (only `true` is written; the default is off).
+pub fn set_arrow_key_navigation(on: bool) {
+    crate::config::set(ARROW_KEY_NAVIGATION, on.then_some(true));
 }
 
 /// Turn smooth scrolling on or off (only `false` is written; the default is on), stopping any
@@ -454,7 +501,9 @@ pub fn apply_smooth_scroll(s: &mut App) {
 pub fn apply_config(s: &mut App, agents: [bool; 2]) {
     crate::i18n::reread();
     crate::theme_color::reread();
-    crate::appearance::reread();
+    if crate::appearance::reread() {
+        s.sync_color_scheme = true;
+    }
     s.apply_page_theme_default();
     crate::reading::reread(s);
     crate::js::reread(s);
@@ -503,10 +552,16 @@ fn restored(headless: bool) -> App {
         None => channel(),
     };
     let prefetch = Prefetch::start();
-    reader_core::set_display_list_budget(DISPLAY_LIST_BUDGET);
+    configure_budgets();
+    let gpu = crate::gpu::Scenes::new(std::env::var_os(brand::env_var("TRACE")).is_some());
+    if let Some(g) = &gpu {
+        g.set_budget(SCENE_BUDGET);
+    }
     // Text edits look for characters in the document's other subsets of a font: what was found
     // is kept with the OCR cache, by file.
     reader_ops::edit::text::set_font_cache_dir(app_dirs().map(|d| d.cache().join("fonts")));
+    let system_dark = boot.is_some_and(|b| b.system_dark);
+    let page_prefs = crate::tab::PageThemePrefs::configured();
     let mut app = App {
         tabs: Vec::new(),
         active: 0,
@@ -521,6 +576,10 @@ fn restored(headless: bool) -> App {
         scale: 2.0,
         text_scale: 1.0,
         observed_text_scale: std::cell::Cell::new(1.0),
+        sync_color_scheme: false,
+        system_dark,
+        observed_system_dark: std::cell::Cell::new(system_dark),
+        page_prefs,
         waker: None,
         #[cfg(feature = "fs")]
         watcher: Default::default(),
@@ -599,7 +658,7 @@ fn restored(headless: bool) -> App {
         gotor_notice: None,
         synctex: Default::default(),
         link_preview: Default::default(),
-        gpu: crate::gpu::Scenes::new(std::env::var_os(brand::env_var("TRACE")).is_some()),
+        gpu,
         recent: Vec::new(),
         recents: Default::default(),
         start: Default::default(),
@@ -652,8 +711,9 @@ fn restored(headless: bool) -> App {
         app.scale = crate::boot::scale_guess();
         app.tab_layout = b.tab_layout;
         app.tab_groups = b.tab_groups.clone();
+        let default_theme = app.default_page_theme();
         for t in b.tabs.lock().unwrap().drain(..) {
-            let mut tab = Tab::new(t.id, t.path.clone());
+            let mut tab = Tab::new_themed(t.id, t.path.clone(), default_theme);
             tab.view.fit = t.fit;
             tab.view.restore = t.restore;
             tab.group = t.group;
@@ -856,6 +916,12 @@ pub fn poll(s: &mut App, now: f64, tx: &mut Tx) -> bool {
     if std::mem::take(&mut s.sync_wheel_glide) {
         tx.set_wheel_glide(smooth_scroll());
     }
+    if std::mem::take(&mut s.sync_color_scheme) {
+        crate::appearance::apply(tx);
+    }
+    if s.set_system_dark(s.observed_system_dark.get()) {
+        changed = true;
+    }
     if crate::store::take_blobs_ready() {
         crate::edit::sign::sync_store(s);
         crate::edit::stamping::sync_store(s);
@@ -898,6 +964,10 @@ pub fn poll(s: &mut App, now: f64, tx: &mut Tx) -> bool {
     }
     changed |= crate::edit::poll(s, tx);
     changed |= crate::signatures::poll(s, tx);
+    #[cfg(feature = "fs")]
+    {
+        changed |= crate::settings::poll_provider(s);
+    }
     changed |= crate::export::poll(s);
     changed |= crate::image_export::poll(s);
     changed |= crate::snapshot::poll(s);
@@ -959,14 +1029,14 @@ pub fn poll(s: &mut App, now: f64, tx: &mut Tx) -> bool {
     // does (`mobile_web::poll`); a frame that only woke for the bridge rebuilt nothing, and the
     // download showed no pill until something else changed.
     let prompt = crate::ocr::web_prompt(s);
-    let done_until = crate::ocr::done_toast(s).map(|(_, c)| c.until);
+    let done_until = crate::ocr::done_toast(s).map(|(k, _, c)| (k, c.until));
     let recognised = crate::ocr::finished(s);
     if !recognised.is_empty() {
         changed = true;
         s.on_recognised(&recognised);
     }
     changed |= crate::ocr::web_prompt(s) != prompt;
-    changed |= crate::ocr::done_toast(s).map(|(_, c)| c.until) != done_until;
+    changed |= crate::ocr::done_toast(s).map(|(k, _, c)| (k, c.until)) != done_until;
     changed |= crate::ocr::tick(s, tx);
     // After the first frame: prepare Vision in the background (once; see ocr::warm_up).
     if crate::launch::page_shown() {
@@ -1000,10 +1070,11 @@ pub fn poll(s: &mut App, now: f64, tx: &mut Tx) -> bool {
             let (lists, n) = reader_core::display_list_usage();
             let mb = |b: usize| b as f64 / 1048576.0;
             let px = |m: &HashMap<TileKey, tiles::Shown>, lent: bool| m.values().filter(|t| t.px.is_some() && (!lent || t.lent.is_some())).map(|t| t.w as usize * t.h as usize * 4).sum::<usize>();
+            let (scene_bytes, scene_n) = s.gpu.as_ref().map_or((0, 0), |g| g.usage());
             // Shown tiles taken from the renderer's cache aren't in `rendered` (no second copy).
             eprintln!(
-                "trace: {:>7.1} ms memory: rendered {:.1} MB ({} bitmaps, {} renders so far), display lists {:.1} MB ({n}), shown {:.1} MB ({}; {:.1} MB moved out of rendered), thumbnails {:.1} MB",
-                process_ms(), mb(r.bytes), r.entries, r.rendered, mb(lists), mb(px(&s.tiles, false)), s.tiles.len(), mb(px(&s.tiles, true)), mb(px(&s.edit.thumbs, false))
+                "trace: {:>7.1} ms memory: rendered {:.1} MB ({} bitmaps, {} renders so far), display lists {:.1} MB ({n}), shown {:.1} MB ({}; {:.1} MB moved out of rendered), thumbnails {:.1} MB, gpu scenes {:.1} MB ({scene_n})",
+                process_ms(), mb(r.bytes), r.entries, r.rendered, mb(lists), mb(px(&s.tiles, false)), s.tiles.len(), mb(px(&s.tiles, true)), mb(px(&s.edit.thumbs, false)), mb(scene_bytes)
             );
             if reader_core::memtag::installed() {
                 eprintln!("trace: {:>7.1} ms {}", process_ms(), reader_core::memtag::report());
@@ -1167,42 +1238,190 @@ impl App {
         self.tabs.get_mut(self.active)
     }
 
+    pub fn app_dark(&self) -> bool {
+        crate::appearance::dark(self.system_dark)
+    }
+
+    pub fn default_page_theme(&self) -> PageTheme {
+        self.page_prefs.default_theme(self.app_dark())
+    }
+
+    pub fn page_theme(&self) -> PageTheme {
+        self.tab().map_or_else(|| self.default_page_theme(), |tab| tab.view.page_theme)
+    }
+
+    pub fn page_theme_override(&self) -> Option<PagePreset> {
+        self.tab().and_then(|tab| tab.page_theme_override)
+    }
+
     pub fn dark_pages(&self) -> bool {
-        self.tab().is_some_and(|tab| tab.view.page_theme == PageTheme::Night)
+        self.page_theme().is_dark()
     }
 
-    /// Choosing the default again returns this document to following Settings.
-    pub fn set_dark_pages(&mut self, tab_index: usize, dark: bool) {
-        let Some(tab) = self.tabs.get_mut(tab_index) else { return };
-        let default = crate::tab::default_page_theme();
-        let theme = PageTheme::from_dark(dark);
-        tab.page_theme_override = (theme != default).then_some(theme);
-        if tab.apply_page_theme(default) {
-            crate::link_preview::dismiss(self);
-            tiles::handoff(self);
-        }
+    pub fn any_tab_uses_custom(&self) -> bool {
+        self.tabs.iter().any(|t| t.page_theme_override == Some(PagePreset::Custom))
     }
 
-    pub fn apply_page_theme_default(&mut self) {
-        let default = crate::tab::default_page_theme();
+    fn reapply_page_themes(&mut self) -> bool {
+        let (prefs, app_dark) = (self.page_prefs, self.app_dark());
         let presenting = crate::present::tab_id(self);
         let mut changed = false;
         for tab in &mut self.tabs {
-            // A presentation keeps its original frames. Pick up a new default on exit.
-            if Some(tab.id) != presenting || tab.page_theme_override.is_some() {
-                changed |= tab.apply_page_theme(default);
+            // A presentation keeps the theme it started with; present::exit restores this.
+            if Some(tab.id) == presenting {
+                continue;
             }
+            changed |= tab.apply_page_theme_prefs(prefs, app_dark);
         }
+        changed
+    }
+
+    /// Sync the OS light/dark appearance. Non-overridden tabs following the app update when the
+    /// effective app appearance changes. Returns true if any open tab's theme changed.
+    pub fn set_system_dark(&mut self, system_dark: bool) -> bool {
+        self.observed_system_dark.set(system_dark);
+        let was_dark = self.app_dark();
+        self.system_dark = system_dark;
+        if was_dark == self.app_dark() {
+            return false;
+        }
+        let changed = self.reapply_page_themes();
+        crate::link_preview::dismiss(self);
+        if changed {
+            tiles::jumped(self);
+            crate::menu::sync(self);
+        }
+        changed
+    }
+
+    /// Reapply page themes after the app appearance changed. Returns true if any tab changed.
+    pub fn sync_app_dark(&mut self) -> bool {
+        let changed = self.reapply_page_themes();
+        crate::link_preview::dismiss(self);
+        if changed {
+            tiles::jumped(self);
+            crate::menu::sync(self);
+        }
+        changed
+    }
+
+    /// Menu action: `None` is Use default; any `Some` pins that preset even when it matches the
+    /// current default.
+    pub fn set_page_preset(&mut self, tab_index: usize, preset: Option<PagePreset>) {
+        let (prefs, app_dark) = (self.page_prefs, self.app_dark());
+        let Some(tab) = self.tabs.get_mut(tab_index) else { return };
+        let was = tab.page_theme_override;
+        tab.page_theme_override = preset;
+        let changed = tab.apply_page_theme_prefs(prefs, app_dark);
         if changed {
             crate::link_preview::dismiss(self);
+            tiles::handoff(self);
+        }
+        if changed || was != preset {
+            crate::menu::sync(self);
+        }
+    }
+
+    /// Shortcut and agent action: toggle dark pages, returning to the default when it matches.
+    pub fn set_dark_pages(&mut self, tab_index: usize, dark: bool) {
+        let Some(tab) = self.tabs.get(tab_index) else { return };
+        if tab.view.page_theme.is_dark() == dark {
+            return;
+        }
+        let default_dark = self.default_page_theme().is_dark();
+        let preset = if dark {
+            if default_dark { None } else { Some(PagePreset::Dark) }
+        } else if !default_dark {
+            None
+        } else {
+            Some(PagePreset::Original)
+        };
+        let (prefs, app_dark) = (self.page_prefs, self.app_dark());
+        let Some(tab) = self.tabs.get_mut(tab_index) else { return };
+        let was = tab.page_theme_override;
+        tab.page_theme_override = preset;
+        let changed = tab.apply_page_theme_prefs(prefs, app_dark);
+        if changed {
+            crate::link_preview::dismiss(self);
+            tiles::handoff(self);
+        }
+        if changed || was != preset {
+            crate::menu::sync(self);
+        }
+    }
+
+    /// Choose the default page appearance. Explicit per-tab overrides stay pinned.
+    pub fn set_page_appearance(&mut self, choice: PageAppearance) {
+        if self.page_prefs.appearance == choice {
+            return;
+        }
+        crate::tab::PageThemePrefs::save_appearance(choice);
+        self.page_prefs.appearance = choice;
+        let changed = self.reapply_page_themes();
+        crate::link_preview::dismiss(self);
+        if changed {
             tiles::jumped(self);
+            crate::menu::sync(self);
+        }
+    }
+
+    /// Set custom page colours. `sync_drafts` also rewrites the Settings colour fields.
+    pub fn set_custom_page_colours(&mut self, paper: [u8; 3], ink: [u8; 3], sync_drafts: bool) {
+        crate::tab::PageThemePrefs::save_custom(paper, ink);
+        self.page_prefs.custom_paper = paper;
+        self.page_prefs.custom_ink = ink;
+        if sync_drafts {
+            self.settings.sync_page_colours(paper, ink, true);
+        }
+        let changed = self.reapply_page_themes();
+        for tab in &self.tabs {
+            if tab.view.page_theme.is_custom()
+                && let Some(doc) = &tab.doc
+            {
+                self.renderer.forget_other_custom_themes(doc.id(), tab.view.page_theme);
+            }
+        }
+        crate::link_preview::dismiss(self);
+        if changed {
+            tiles::jumped(self);
+            crate::menu::sync(self);
+        }
+    }
+
+    /// Keep raster image colours on dark pages or invert them too.
+    pub fn set_keep_image_colours(&mut self, keep: bool) {
+        if self.page_prefs.keep_images == keep {
+            return;
+        }
+        crate::tab::PageThemePrefs::save_keep_images(keep);
+        self.page_prefs.keep_images = keep;
+        let changed = self.reapply_page_themes();
+        crate::link_preview::dismiss(self);
+        if changed {
+            tiles::jumped(self);
+            crate::menu::sync(self);
+        }
+    }
+
+    /// Config reload or import: reread page appearance prefs and apply them without clearing
+    /// explicit per-tab overrides.
+    pub fn apply_page_theme_default(&mut self) {
+        let prefs = crate::tab::PageThemePrefs::configured();
+        self.page_prefs = prefs;
+        self.settings.sync_page_colours(prefs.custom_paper, prefs.custom_ink, false);
+        let changed = self.reapply_page_themes();
+        crate::link_preview::dismiss(self);
+        if changed {
+            tiles::jumped(self);
+            crate::menu::sync(self);
         }
     }
 
     fn add_tab(&mut self, path: PathBuf) -> u64 {
         let id = self.next_id;
         self.next_id += 1;
-        self.tabs.push(Tab::new(id, path));
+        let theme = self.default_page_theme();
+        self.tabs.push(Tab::new_themed(id, path, theme));
         id
     }
 
@@ -1231,7 +1450,8 @@ impl App {
             None => {
                 let id = self.next_id;
                 self.next_id += 1;
-                self.tabs.push(Tab::start(id));
+                let theme = self.default_page_theme();
+                self.tabs.push(Tab::start_themed(id, theme));
                 self.start.task = None;
                 id
             }
@@ -1271,7 +1491,8 @@ impl App {
         let id = match start.and_then(|id| self.tabs.iter().position(|t| t.id == id)) {
             Some(i) => {
                 let (id, group) = (self.tabs[i].id, self.tabs[i].group);
-                self.tabs[i] = Tab { group, ..Tab::new(id, path.clone()) };
+                let theme = self.default_page_theme();
+                self.tabs[i] = Tab { group, ..Tab::new_themed(id, path.clone(), theme) };
                 // As a new tab's would: an untitled document's cache file is named by it.
                 self.next_id += 1;
                 id
@@ -1441,11 +1662,16 @@ impl App {
                 if let Some(old_id) = tab.doc.as_ref().map(|d| d.id()) {
                     self.link_preview.forget_doc(old_id);
                 }
+                let (is_pdf, caps) = (doc.is_pdf(), doc.capabilities());
                 tab.doc = Some(doc);
                 // A document left in reading mode reopens in it (reading::poll, once it's shown).
                 tab.reading.resume = !tab.reading.on && self.reading_docs.contains(&tab.path);
-                crate::repair::check(tab);
-                crate::js::opened(tab);
+                if is_pdf {
+                    crate::repair::check(tab);
+                }
+                if caps.contains(reader_core::FormatCapabilities::SCRIPTS) {
+                    crate::js::opened(tab);
+                }
                 tab.view.layout = Layout::new(sizes.clone(), 1.0 / text_scale, [viewport[0].max(1.0), viewport[1]], scale);
                 tab.view.ui_scale = text_scale;
                 if viewport[0] > 0.0 {
@@ -1461,7 +1687,9 @@ impl App {
             }
         }
         crate::edit::sync_panel(self);
-        crate::synctex::on_doc_opened(self, id);
+        if self.tabs.iter().find(|t| t.id == id).and_then(|t| t.doc.as_ref()).is_some_and(|d| d.capabilities().contains(reader_core::FormatCapabilities::SYNCTEX)) {
+            crate::synctex::on_doc_opened(self, id);
+        }
         if self.tab().is_some_and(|t| t.id == id) && crate::launch::page_shown() {
             tiles::handoff(self);
         } else {
@@ -1611,6 +1839,7 @@ impl App {
             let was = crate::split::shown(self);
             // The tab going behind: its inline videos pause; a sound keeps playing.
             let vp = self.viewport;
+            let prev = self.active;
             if let Some(t) = self.tabs.get_mut(self.active) {
                 t.view.clear_bar(vp);
                 t.view.stop_scroll_motion();
@@ -1619,6 +1848,17 @@ impl App {
                 }
             }
             self.active = i;
+            // An untouched editor is free to reopen on the next edit; keep it while its tab still
+            // shares a visible split pane.
+            if !(crate::split::two(self) && crate::split::other(self).is_some_and(|(j, _)| j == prev)) {
+                crate::edit::release_clean_editor(self, prev);
+            }
+            // Sidebar thumbnails belong to the document in view.
+            if let Some(id) = self.tab().and_then(|t| t.doc.as_ref()).map(|d| d.id()) {
+                self.edit.thumbs.retain(|k, _| k.doc == id);
+            } else {
+                self.edit.thumbs.clear();
+            }
             // The pointer is over no widget of the tab now showing: whatever the old one had
             // hovered gets no Mouse Exit for a page it isn't on.
             self.edit.fm.hover = None;
@@ -1690,6 +1930,8 @@ impl App {
             }
             let id = doc.id();
             crate::link_preview::forget_doc(self, id);
+            self.edit.thumbs.retain(|k, _| k.doc != id);
+            self.edit.pi.forget_doc(id);
             self.prefetch.forget(id);
             self.prefetched.retain(|(d, _)| *d != id);
         }
@@ -1734,7 +1976,8 @@ impl App {
         }
         if self.trace {
             let (lists, _) = reader_core::display_list_usage();
-            eprintln!("trace: {:>7.1} ms tab closed, {} open ({} documents alive, display lists {} MB, tiles {} MB)", process_ms(), self.tabs.len(), reader_core::live_documents(), lists >> 20, self.renderer.stats().bytes >> 20);
+            let (scene_bytes, _) = self.gpu.as_ref().map_or((0, 0), |g| g.usage());
+            eprintln!("trace: {:>7.1} ms tab closed, {} open ({} documents alive, display lists {} MB, tiles {} MB, gpu scenes {:.1} MB)", process_ms(), self.tabs.len(), reader_core::live_documents(), lists >> 20, self.renderer.stats().bytes >> 20, scene_bytes as f64 / 1048576.0);
         }
     }
 
@@ -1848,7 +2091,7 @@ impl App {
             (0, Some(r)) => r.per_row_locked,
             _ => v.per_row_locked,
         };
-        SavedTab { path: path.to_path_buf(), page, page_offset, zoom, fit: fit.as_str().into(), per_row, per_row_locked, cover, r2l, group: None, second: None }
+        SavedTab { path: path.to_path_buf(), page, page_offset, location: None, zoom, fit: fit.as_str().into(), per_row, per_row_locked, cover, r2l, group: None, second: None }
     }
 
     fn saved_sidebar_w(&self) -> Option<f32> {

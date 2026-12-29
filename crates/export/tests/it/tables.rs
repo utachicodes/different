@@ -2,8 +2,8 @@
 //! borderless column grid stay in the table so no header or trailing groups are dropped in
 //! Markdown or XLSX, while wide prose between two separate tables does not merge them.
 
-use reader_core::{CancelToken, Document};
-use reader_export::{Block, CellSpan, Format, Options, Pass, TableMethod, Tables, export, flow, page_tables, plain};
+use reader_core::{CancelToken, Document, OcrLine, OcrPage, OcrWord, Quad, Rect};
+use reader_export::{Block, CellSpan, Format, Options, Pass, TableMethod, Tables, export, flow, page_tables, plain, table_cells};
 #[cfg(feature = "xlsx")]
 use reader_export::Sheets;
 
@@ -2550,6 +2550,47 @@ fn last_line_aside_joins_with_whole_block_and_all_or_none_rejects_trailing_colum
     assert!(md.contains("ACME") && md.contains("Germany"), "{md}");
 }
 
+/// A real bug's guard: with a place over the dates at the right, both came out after the last job.
+/// Two addresses side by side stay apart.
+#[test]
+fn a_place_over_the_dates_stays_with_its_job_and_addresses_apart() {
+    let mut c = String::new();
+    // Set flush right by hand: Helvetica's widths at 10 pt.
+    for (y, company, place, title, dates, did) in [
+        (700.0, "Northwind", (505.6, "Tallinn"), "Engineer", (481.6, "2016 - 2020"), "Built the billing service and moved it to a new data centre in the spring."),
+        (661.0, "Lucena Research", (470.5, "Lagos, Nigeria"), "Data Scientist", (427.7, "Summer 2012 and 2013"), "Tested trading strategies and wrote the reports for the board each month."),
+    ] {
+        text_at_size(&mut c, 10.0, 60.0, y, company);
+        text_at_size(&mut c, 10.0, place.0, y, place.1);
+        text_at_size(&mut c, 10.0, 60.0, y - 13.0, title);
+        text_at_size(&mut c, 10.0, dates.0, y - 13.0, dates.1);
+        text_at_size(&mut c, 10.0, 60.0, y - 26.0, did);
+    }
+    let md = run_markdown("place-over-dates", &c);
+    for row in ["Northwind Tallinn", "Engineer 2016 - 2020", "Lucena Research Lagos, Nigeria", "Data Scientist Summer 2012 and 2013"] {
+        assert!(md.contains(row), "missing `{row}`:\n{md}");
+    }
+
+    // In a list, the points under the job stay under it.
+    let mut c = String::new();
+    text_at_size(&mut c, 10.0, 60.0, 700.0, "- Northwind");
+    text_at_size(&mut c, 10.0, 505.6, 700.0, "Tallinn");
+    text_at_size(&mut c, 10.0, 70.0, 687.0, "Engineer");
+    text_at_size(&mut c, 10.0, 481.6, 687.0, "2016 - 2020");
+    text_at_size(&mut c, 10.0, 80.0, 674.0, "- Built the billing service and moved it to a new data centre.");
+    text_at_size(&mut c, 10.0, 80.0, 661.0, "- Led a team of four engineers through two audits.");
+    let md = run_markdown("place-over-dates-list", &c);
+    assert!(md.contains("- Northwind Tallinn Engineer 2016 - 2020\n  - Built") && md.contains("\n  - Led"), "{md}");
+
+    let mut c = String::new();
+    for (y, from, to) in [(700.0, "Northwind", "Harbour Freight"), (687.0, "Long Street 12, Tallinn 10115", "Marina Road 4, Lagos")] {
+        text_at_size(&mut c, 10.0, 60.0, y, from);
+        text_at_size(&mut c, 10.0, 330.0, y, to);
+    }
+    let md = run_markdown("two-addresses", &c);
+    assert!(!md.contains("Northwind Harbour"), "{md}");
+}
+
 #[test]
 fn preceding_wrapped_description_stays_one_paragraph_and_jobs_keep_dates() {
     let mut c = String::new();
@@ -2630,4 +2671,955 @@ fn asides_reject_unsafe_layouts_and_accept_slash_dates() {
     assert!(!md.contains("non- see note 3"), "{md}");
     assert!(md.contains("see note 3"), "{md}");
     assert!(md.contains("European"), "{md}");
+}
+
+#[test]
+fn joined_aside_keeps_wrapped_prose_and_rejected_marker_in_place() {
+    // Wrapped prose before an unjoined bullet and an indented joined line stays one paragraph and
+    // the bullet keeps its indented line; the nested bullet stays nested.
+    let mut c = String::new();
+    text_at_size(&mut c, 10.0, 60.0, 730.0, "The regional team reviewed every contract in the");
+    text_at_size(&mut c, 10.0, 60.0, 717.0, "Tallinn office prepared a summary for the board.");
+    text_at_size(&mut c, 10.0, 60.0, 704.0, "- Northwind");
+    text_at_size(&mut c, 10.0, 70.0, 691.0, "Engineer");
+    text_at_size(&mut c, 10.0, 420.0, 691.0, "2016 - 2020");
+    text_at_size(&mut c, 10.0, 80.0, 678.0, "- Built the billing service and moved it to a new data centre.");
+    let md = run_markdown("prose-before-bullet-joined", &c);
+
+    assert!(md.contains("every contract in the Tallinn office prepared a summary for the board"), "{md}");
+    assert!(md.contains("- Northwind Engineer 2016 - 2020"), "{md}");
+    assert!(md.contains("  - Built the billing service"), "{md}");
+
+    // A rejected mid-paragraph numbered marker under wrapped prose stays prose when the line
+    // below it joins its aside; it must not become an ordered list item.
+    let mut c = String::new();
+    text_at_size(&mut c, 10.0, 60.0, 730.0, "We discussed item pricing and delivery with the");
+    text_at_size(&mut c, 10.0, 60.0, 717.0, "Tallinn team across the quarter for the plan");
+    text_at_size(&mut c, 10.0, 60.0, 704.0, "4. Summary");
+    text_at_size(&mut c, 10.0, 70.0, 691.0, "Engineer");
+    text_at_size(&mut c, 10.0, 420.0, 691.0, "2016 - 2020");
+    text_at_size(&mut c, 10.0, 70.0, 678.0, "- Follow-up");
+    let md = run_markdown("prose-before-rejected-marker-joined", &c);
+
+    assert!(md.contains("We discussed item pricing and delivery with the Tallinn team across the quarter"), "{md}");
+    assert!(md.contains("Engineer 2016 - 2020"), "{md}");
+    assert!(!md.lines().any(|l| l.trim_start().starts_with("4. ")), "{md}");
+}
+
+#[test]
+fn three_line_bullet_item_keeps_all_lines_and_nested_bullets() {
+    let mut c = String::new();
+    text_at_size(&mut c, 10.0, 60.0, 730.0, "- Northwind");
+    text_at_size(&mut c, 10.0, 505.6, 730.0, "Tallinn");
+    text_at_size(&mut c, 10.0, 70.0, 717.0, "Engineer");
+    text_at_size(&mut c, 10.0, 481.6, 717.0, "2016 - 2020");
+    text_at_size(&mut c, 10.0, 70.0, 704.0, "Platform team");
+    text_at_size(&mut c, 10.0, 80.0, 691.0, "- Built the billing service and moved it to a new data centre.");
+    text_at_size(&mut c, 10.0, 80.0, 678.0, "- Led a team of four engineers through two audits.");
+    let md = run_markdown("three-line-bullet-dates", &c);
+
+    assert!(md.contains("- Northwind Tallinn Engineer 2016 - 2020 Platform team"), "{md}");
+    assert!(md.contains("  - Built the billing service"), "{md}");
+    assert!(md.contains("  - Led a team of four engineers"), "{md}");
+}
+
+#[test]
+fn matching_right_edge_column_heading_still_blocks_join() {
+    // The right column below the heading is justified: all its lines share x0 and x1, and its x1
+    // matches the heading's x1. The heading must still be treated as a column heading, not a job
+    // aside.
+    let mut c = String::new();
+    text_at_size(&mut c, 10.0, 60.0, 700.0, "Name:");
+    text_at_size(&mut c, 10.0, 300.0, 700.0, "Col 1234");
+    text_at_size(&mut c, 10.0, 60.0, 687.0, "Date:");
+    text_at_size(&mut c, 10.0, 300.0, 678.0, "Col 5678");
+    text_at_size(&mut c, 10.0, 300.0, 664.0, "Col 2468");
+    let md = run_markdown("matching-right-edge-creates-column", &c);
+
+    assert!(!md.contains("Name: Col 1234"), "{md}");
+    assert!(md.contains("Col 5678") && md.contains("Col 2468"), "{md}");
+}
+
+#[test]
+fn multi_line_columns_prose_and_addresses_stay_apart() {
+    // A 3-line flush-right column is not joined row by row.
+    let mut c = String::new();
+    for (y, left, right) in [
+        (730.0, "Location one:", "Region 1"),
+        (717.0, "Location two:", "Region 2"),
+        (704.0, "Location three:", "Region 3"),
+    ] {
+        text_at_size(&mut c, 10.0, 60.0, y, left);
+        text_right_size(&mut c, 10.0, 520.0, y, right);
+    }
+    let md = run_markdown("three-line-column", &c);
+
+    for l in ["Location one:", "Location two:", "Location three:"] {
+        assert!(!md.contains(&format!("{l} Region")), "{md}");
+    }
+
+    // A 2-line justified right-hand prose column (both edges aligned, long lines) is not joined.
+    let mut c = String::new();
+    text_at_size(&mut c, 10.0, 60.0, 700.0, "Department:");
+    text_at_size(&mut c, 10.0, 300.0, 700.0, "Region 1 covers every area");
+    text_at_size(&mut c, 10.0, 60.0, 687.0, "Office:");
+    text_at_size(&mut c, 10.0, 300.0, 687.0, "Region 2 covers every area");
+    let md = run_markdown("two-line-justified-prose", &c);
+
+    assert!(!md.contains("Department: Region 1"), "{md}");
+    assert!(!md.contains("Office: Region 2"), "{md}");
+
+    // Two flush-right address blocks over a full-width letter greeting stay apart.
+    let mut c = String::new();
+    text_at_size(&mut c, 10.0, 60.0, 730.0, "Northwind");
+    text_right_size(&mut c, 10.0, 540.0, 730.0, "Harbour Freight");
+    text_at_size(&mut c, 10.0, 60.0, 717.0, "Long Street 12, Tallinn 10115");
+    text_right_size(&mut c, 10.0, 540.0, 717.0, "Marina Road 4, Lagos");
+    text_at_size(&mut c, 10.0, 60.0, 704.0, "Dear Hiring Manager, thank you for reviewing my application and portfolio.");
+    let md = run_markdown("two-line-addresses-greeting", &c);
+
+    assert!(!md.contains("Northwind Harbour"), "{md}");
+    assert!(!md.contains("Long Street 12, Tallinn 10115 Marina"), "{md}");
+    assert!(md.contains("Dear Hiring Manager, thank you for reviewing my application"), "{md}");
+}
+
+#[test]
+fn page_numbers_with_two_years_are_still_rejected_while_year_ranges_join() {
+    for (tag, aside, joined) in [
+        ("page-year-range", "Page 2012 of 2013", false),
+        ("seite-year-range", "Seite 1998 von 2005", false),
+        ("bare-year-range", "2012 of 2013", false),
+        ("summer-year-range", "Summer 2012 and 2013", true),
+    ] {
+        let mut c = String::new();
+        text_at_size(&mut c, 10.0, 60.0, 700.0, "Analyst, Example Corp");
+        text_at_size(&mut c, 10.0, 430.0, 700.0, aside);
+        text_at_size(&mut c, 10.0, 60.0, 687.0, "Led research projects and prepared quarterly reports for the board.");
+        let md = run_markdown(tag, &c);
+
+        let joined_text = format!("Example Corp {aside}");
+        assert_eq!(md.contains(&joined_text), joined, "{aside}: {md}");
+        assert!(md.contains(aside), "{aside} lost: {md}");
+    }
+}
+
+/// Spans on a table grid: every one inside the grid, none covering the same cell twice.
+fn assert_disjoint_spans(rows: usize, cols: usize, spans: &[CellSpan]) {
+    let mut occupied = vec![false; rows * cols];
+    for s in spans {
+        assert!(s.rows > 0 && s.cols > 0, "degenerate span {s:?}");
+        assert!(s.row + s.rows <= rows && s.col + s.cols <= cols, "span {s:?} outside {rows}x{cols}");
+        for r in s.row..s.row + s.rows {
+            for c in s.col..s.col + s.cols {
+                let k = r * cols + c;
+                assert!(!occupied[k], "span {s:?} overlaps cell ({r}, {c})");
+                occupied[k] = true;
+            }
+        }
+    }
+}
+
+#[test]
+fn grouped_header_spans_are_disjoint_and_both_headings_survive() {
+    // A hybrid table whose group row has two adjacent phrases over two columns each; the second
+    // phrase could expand left into the first phrase's cleared tail and overlap its span.
+    let mut c = String::from("0.8 w\n30 730 m 650 730 l S\n30 560 m 650 560 l S\n");
+    for (x, head) in [(40.0, "Item"), (160.0, "A"), (260.0, "B"), (360.0, "C"), (460.0, "D"), (560.0, "E")] {
+        text_at_size(&mut c, 10.0, x, 712.0, head);
+    }
+    for (y, label, vals) in [
+        (685.0, "Alpha", ["10", "20", "30", "40", "50"]),
+        (665.0, "Beta", ["11", "21", "31", "41", "51"]),
+        (645.0, "Gamma", ["12", "22", "32", "42", "52"]),
+    ] {
+        text_at_size(&mut c, 10.0, 40.0, y, label);
+        for (k, v) in vals.iter().enumerate() {
+            text_at_size(&mut c, 10.0, 160.0 + 100.0 * k as f32, y, v);
+        }
+    }
+    // Group One spans columns A..B, Group Two columns C..D, leaving E empty so the second phrase
+    // also widens right and keeps its centre.
+    text_at_size(&mut c, 10.0, 190.0, 625.0, "Group");
+    text_at_size(&mut c, 10.0, 219.8, 625.0, "One");
+    text_at_size(&mut c, 10.0, 390.0, 625.0, "Group");
+    text_at_size(&mut c, 10.0, 419.8, 625.0, "Two");
+    text_at_size(&mut c, 10.0, 40.0, 605.0, "Delta");
+    for (k, v) in ["13", "23", "33", "43", "53"].iter().enumerate() {
+        text_at_size(&mut c, 10.0, 160.0 + 100.0 * k as f32, 605.0, v);
+    }
+    let doc = Document::from_bytes(page_pdf(&c), None).unwrap();
+    let cancel = CancelToken::new();
+
+    let geoms = page_tables(&doc, 0, &cancel).unwrap();
+    assert_eq!(geoms.len(), 1, "expected one hybrid table: {geoms:?}");
+    assert_eq!(geoms[0].xs.len(), 7, "six columns expected: {:?}", geoms[0].xs);
+    assert_disjoint_spans(geoms[0].ys.len() - 1, geoms[0].xs.len() - 1, &geoms[0].spans);
+
+    let pass = Pass::sample(&doc, &cancel).unwrap();
+    let f = flow(&doc, &[0], &pass, &cancel).unwrap();
+    let tables: Vec<_> = f
+        .blocks
+        .iter()
+        .filter_map(|b| match &b.block {
+            Block::Table { rows, spans, .. } => Some((rows, spans)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(tables.len(), 1, "expected one table: {tables:?}");
+    let (rows, spans) = tables[0];
+    let cols = rows.iter().map(Vec::len).max().unwrap_or(0);
+    assert_disjoint_spans(rows.len(), cols, spans);
+    let cells: Vec<String> = table_cells(rows, spans).cells.into_iter().map(|c| c.text).collect();
+    assert!(cells.iter().any(|t| t == "Group One"), "group heading One lost: {cells:?}");
+    assert!(cells.iter().any(|t| t == "Group Two"), "group heading Two lost: {cells:?}");
+
+    for mode in [Tables::Auto, Tables::Stream] {
+        let opts = Options { format: Format::Markdown, tables: mode, ..Default::default() };
+        let mut buf = Vec::new();
+        export(&doc, &[0], &opts, None, &cancel, &mut buf).unwrap();
+        let md = String::from_utf8(buf).unwrap();
+        assert!(md.contains("Group One") && md.contains("Group Two"), "{mode:?} lost a group heading:\n{md}");
+    }
+
+    #[cfg(feature = "docx")]
+    {
+        let opts = Options { format: Format::Docx, ..Default::default() };
+        let mut bytes = Vec::new();
+        export(&doc, &[0], &opts, None, &cancel, &mut bytes).unwrap();
+        let mut zip = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
+        let xml = std::io::read_to_string(zip.by_name("word/document.xml").unwrap()).unwrap();
+        assert!(xml.contains("Group One"), "docx lost Group One: {xml}");
+        assert!(xml.contains("Group Two"), "docx lost Group Two: {xml}");
+    }
+
+    #[cfg(feature = "xlsx")]
+    {
+        let opts = Options { format: Format::Xlsx, sheets: Sheets::Table, ..Default::default() };
+        let mut xlsx = Vec::new();
+        let report = export(&doc, &[0], &opts, None, &cancel, &mut xlsx).unwrap();
+        assert_eq!(report.tables.len(), 1, "xlsx should emit one table: {report:?}");
+        let (_, strings) = xlsx_parts(&xlsx);
+        assert!(strings.contains("Group One") && strings.contains("Group Two"), "xlsx lost a group heading: {strings}");
+    }
+}
+
+#[test]
+fn hybrid_unlabeled_subtotals_stay_separate_rows() {
+    // A header ruled off above an unruled body: an unlabeled line of numbers below a row whose
+    // same columns already hold numbers is a subtotal row, not a wrapped continuation.
+    let mut c = String::from("0.8 w\n30 725 m 530 725 l S\n30 705 m 530 705 l S\n");
+    for (x, head) in [(40.0, "Item"), (180.0, "Note"), (340.0, "2024"), (440.0, "2023")] {
+        text_at_size(&mut c, 10.0, x, 712.0, head);
+    }
+    for (y, cells) in [
+        (690.0, ["Held for sale", "", "-", "190"]),
+        (672.0, ["", "", "245.231", "239.644"]),
+        (654.0, ["Deferred tax", "19", "16.581", "14.251"]),
+        (636.0, ["", "", "387.674", "361.005"]),
+        (618.0, ["Balance total", "", "632.905", "600.649"]),
+    ] {
+        for (k, value) in cells.iter().enumerate() {
+            if !value.is_empty() {
+                let x = [40.0, 180.0, 340.0, 440.0][k];
+                text_at_size(&mut c, 10.0, x, y, value);
+            }
+        }
+    }
+    let doc = Document::from_bytes(page_pdf(&c), None).unwrap();
+    let cancel = CancelToken::new();
+
+    let pass = Pass::sample(&doc, &cancel).unwrap();
+    let f = flow(&doc, &[0], &pass, &cancel).unwrap();
+    let tables: Vec<_> = f
+        .blocks
+        .iter()
+        .filter_map(|b| match &b.block {
+            Block::Table { rows, .. } => Some(rows),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(tables.len(), 1, "expected one hybrid table: {tables:?}");
+    let rows: Vec<Vec<&str>> = tables[0].iter().map(|r| r.iter().map(String::as_str).collect()).collect();
+    let expected: Vec<Vec<&str>> = vec![
+        vec!["Item", "Note", "2024", "2023"],
+        vec!["Held for sale", "", "-", "190"],
+        vec!["", "", "245.231", "239.644"],
+        vec!["Deferred tax", "19", "16.581", "14.251"],
+        vec!["", "", "387.674", "361.005"],
+        vec!["Balance total", "", "632.905", "600.649"],
+    ];
+    assert_eq!(rows, expected, "unlabeled subtotal rows were merged into the rows above them");
+
+    let opts = Options { format: Format::Markdown, ..Default::default() };
+    let mut buf = Vec::new();
+    export(&doc, &[0], &opts, None, &cancel, &mut buf).unwrap();
+    let md = String::from_utf8(buf).unwrap();
+    for want in [
+        "| Held for sale |  | - | 190 |",
+        "|  |  | 245.231 | 239.644 |",
+        "| Deferred tax | 19 | 16.581 | 14.251 |",
+        "|  |  | 387.674 | 361.005 |",
+    ] {
+        assert!(md.lines().any(|l| l.trim() == want), "missing `{want}` in markdown:\n{md}");
+    }
+
+    #[cfg(feature = "docx")]
+    {
+        let opts = Options { format: Format::Docx, ..Default::default() };
+        let mut bytes = Vec::new();
+        export(&doc, &[0], &opts, None, &cancel, &mut bytes).unwrap();
+        let mut zip = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
+        let xml = std::io::read_to_string(zip.by_name("word/document.xml").unwrap()).unwrap();
+        assert_eq!(xml.matches("</w:tr>").count(), expected.len(), "docx row count differs: {xml}");
+        assert!(xml.contains("245.231") && xml.contains("239.644") && xml.contains("387.674") && xml.contains("361.005"), "docx lost a subtotal: {xml}");
+        assert!(!xml.contains("190 239.644") && !xml.contains("- 245.231"), "docx merged a subtotal into the row above: {xml}");
+    }
+
+    #[cfg(feature = "xlsx")]
+    {
+        let opts = Options { format: Format::Xlsx, sheets: Sheets::Table, ..Default::default() };
+        let mut xlsx = Vec::new();
+        let report = export(&doc, &[0], &opts, None, &cancel, &mut xlsx).unwrap();
+        assert_eq!(report.tables.len(), 1, "xlsx should emit one table: {report:?}");
+        let (sheet, _) = xlsx_parts(&xlsx);
+        assert!(sheet.contains("dimension ref=\"A1:D6\""), "expected A1:D6: {sheet}");
+        for num in ["<v>190</v>", "<v>245231</v>", "<v>239644</v>", "<v>16581</v>", "<v>14251</v>", "<v>387674</v>", "<v>361005</v>"] {
+            assert!(sheet.contains(num), "xlsx missing numeric cell `{num}`: {sheet}");
+        }
+        assert!(!sheet.contains("<v>-245.231</v>") && !sheet.contains("<v>190239.644</v>"), "xlsx merged a subtotal into the row above: {sheet}");
+    }
+}
+
+/// The Markdown of a recognised page whose lines are at `(x, y)`, 5 pt a character, its right side
+/// `tilt` higher a point across.
+fn scan_markdown(tag: &str, tilt: f32, lines: &[(f32, f32, &str)]) -> String {
+    let (doc, path) = open_temp(tag, &page_pdf(""));
+    let lines = lines
+        .iter()
+        .map(|&(x, y, text)| {
+            let mut at = x;
+            let words = text
+                .split(' ')
+                .map(|w| {
+                    let (x0, wide) = (at, 5.0 * w.len() as f32);
+                    at += wide + 5.0;
+                    let top = y - tilt * x0;
+                    OcrWord { text: w.into(), quad: Quad::from_rect(Rect::new(x0, top, x0 + wide, top + 10.0)), confidence: 1.0 }
+                })
+                .collect();
+            OcrLine { words, ..Default::default() }
+        })
+        .collect();
+    doc.set_ocr(0, OcrPage { lines, engine: "test".into(), ..Default::default() }).unwrap();
+    let mut buf = Vec::new();
+    export(&doc, &[0], &Options::default(), None, &CancelToken::new(), &mut buf).unwrap();
+    let _ = std::fs::remove_file(path);
+    String::from_utf8(buf).unwrap()
+}
+
+fn scan_ocr_markdown(tag: &str, lines: Vec<OcrLine>) -> String {
+    let (doc, path) = open_temp(tag, &page_pdf(""));
+    doc.set_ocr(0, OcrPage { lines, engine: "test".into(), ..Default::default() }).unwrap();
+    let mut buf = Vec::new();
+    export(&doc, &[0], &Options::default(), None, &CancelToken::new(), &mut buf).unwrap();
+    let _ = std::fs::remove_file(path);
+    String::from_utf8(buf).unwrap()
+}
+
+/// A real bug's guard: a scan's dates, read with their jobs, were moved after the last job, more so
+/// when the scan was a little crooked: one row's two ends weren't at one height.
+#[test]
+fn a_scans_rows_stay_as_they_were_read() {
+    let did = "Taught maths to classes of thirty students for six years and wrote the reports for the board";
+    for tilt in [0.0, 0.0175] {
+        let md = scan_markdown(
+            "scan-rows",
+            tilt,
+            &[
+                (60.0, 100.0, "Northwind"),
+                (500.0, 100.0, "Tallinn"),
+                (60.0, 112.0, "Engineer"),
+                (480.0, 112.0, "2016 - 2020"),
+                (60.0, 124.0, did),
+                (60.0, 136.0, "Teacher, Greenfield"),
+                (480.0, 136.0, "2012 - 2016"),
+                (60.0, 148.0, did),
+            ],
+        );
+        assert_eq!(md.trim(), format!("Northwind Tallinn\n\nEngineer 2016 - 2020\n\n{did}\n\nTeacher, Greenfield 2012 - 2016\n\n{did}"), "tilt {tilt}");
+        // A row is a paragraph of its own, after a line as long too.
+        let md = scan_markdown(
+            "scan-paragraphs",
+            tilt,
+            &[(60.0, 100.0, did), (60.0, 112.0, "Data Volunteer, Lagos Food Bank and Kitchen"), (480.0, 112.0, "2012"), (60.0, 124.0, did), (60.0, 136.0, "and for the press.")],
+        );
+        assert_eq!(md.trim(), format!("{did}\n\nData Volunteer, Lagos Food Bank and Kitchen 2012\n\n{did} and for the press."), "tilt {tilt}");
+        // The end of one address and the top of the next are no row.
+        let md = scan_markdown(
+            "scan-addresses",
+            tilt,
+            &[(60.0, 100.0, "Northwind Ltd"), (60.0, 112.0, "Long Street 12"), (60.0, 124.0, "10115 Tallinn"), (330.0, 124.0, "Harbour Bank"), (330.0, 136.0, "Marina Road 4"), (330.0, 148.0, "Lagos")],
+        );
+        assert!(md.contains("10115 Tallinn\n") && md.contains("Harbour Bank Marina"), "tilt {tilt}: {md}");
+    }
+
+    // A raised footnote mark beside a wide line (its chars appended after the line's) leaves rows joined.
+    let md = scan_markdown(
+        "scan-footnote",
+        0.0,
+        &[
+            (55.0, 98.0, "1"),
+            (60.0, 100.0, did),
+            (60.0, 112.0, "Analyst"),
+            (480.0, 112.0, "2017 - 2021"),
+            (60.0, 124.0, "Engineer"),
+            (480.0, 124.0, "2018 - 2022"),
+        ],
+    );
+    assert!(md.contains("Analyst 2017 - 2021"), "{md}");
+    assert!(md.contains("Engineer 2018 - 2022"), "{md}");
+
+    // A steep diagonal watermark does not skew the tilt or join unrelated lines at different heights.
+    let flat = |x: f32, y: f32, text: &str| {
+        let mut at = x;
+        let words = text
+            .split(' ')
+            .map(|w| {
+                let (x0, wide) = (at, 5.0 * w.len() as f32);
+                at += wide + 5.0;
+                OcrWord { text: w.into(), quad: Quad::from_rect(Rect::new(x0, y, x0 + wide, y + 10.0)), confidence: 1.0 }
+            })
+            .collect();
+        OcrLine { words, ..Default::default() }
+    };
+    let watermark = OcrLine {
+        words: "WATERMARK"
+            .chars()
+            .enumerate()
+            .map(|(k, c)| {
+                let (x, y) = (180.0 + 20.0 * k as f32, 300.0 + 10.0 * k as f32);
+                OcrWord { text: c.to_string(), quad: Quad::from_rect(Rect::new(x, y, x + 5.0, y + 10.0)), confidence: 1.0 }
+            })
+            .collect(),
+        ..Default::default()
+    };
+    let md = scan_ocr_markdown(
+        "scan-watermark",
+        vec![
+            watermark,
+            flat(60.0, 100.0, "Engineer"),
+            flat(480.0, 100.0, "2016 - 2020"),
+            flat(60.0, 112.0, "Analyst"),
+            flat(480.0, 112.0, "2017 - 2021"),
+            flat(60.0, 500.0, "Left note here"),
+            flat(257.0, 600.0, "Right note here"),
+        ],
+    );
+    assert!(md.contains("Engineer 2016 - 2020"), "{md}");
+    assert!(md.contains("Analyst 2017 - 2021"), "{md}");
+    assert!(md.contains("Left note here") && md.contains("Right note here"), "{md}");
+    assert!(!md.contains("Left note here Right note here"), "{md}");
+}
+
+#[cfg(feature = "xlsx")]
+type SheetCells = std::collections::BTreeMap<(u32, String), (bool, String)>;
+
+#[cfg(feature = "xlsx")]
+fn xlsx_sheet_cells(xlsx: &[u8], sheet_idx: usize) -> (String, Vec<String>, SheetCells) {
+    let mut zip = zip::ZipArchive::new(std::io::Cursor::new(xlsx)).expect("xlsx zip");
+    let mut read = |name: &str| {
+        let mut s = String::new();
+        std::io::Read::read_to_string(&mut zip.by_name(name).unwrap_or_else(|_| panic!("missing {name}")), &mut s).unwrap();
+        s
+    };
+    let sheet = read(&format!("xl/worksheets/sheet{sheet_idx}.xml"));
+    let strings_xml = read("xl/sharedStrings.xml");
+    let mut strings = Vec::new();
+    for si in strings_xml.split("<si>").skip(1) {
+        let body = si.split("</si>").next().unwrap_or("");
+        let mut text = String::new();
+        for part in body.split("<t").skip(1) {
+            if let Some(gt) = part.find('>') {
+                let rest = &part[gt + 1..];
+                if let Some(end) = rest.find("</t>") {
+                    text.push_str(&rest[..end]);
+                }
+            }
+        }
+        strings.push(text);
+    }
+    let mut cells = std::collections::BTreeMap::new();
+    for seg in sheet.split("<c r=\"").skip(1) {
+        let Some(end_ref) = seg.find('"') else { continue };
+        let cell_ref = &seg[..end_ref];
+        let col: String = cell_ref.chars().take_while(|c| c.is_ascii_alphabetic()).collect();
+        let row: u32 = cell_ref[col.len()..].parse().unwrap_or(0);
+        let Some(open_end) = seg.find('>') else { continue };
+        let open = &seg[..open_end];
+        let is_string = open.contains(" t=\"s\"");
+        if open.ends_with('/') {
+            continue;
+        }
+        let body = &seg[open_end + 1..];
+        let Some(close) = body.find("</c>") else { continue };
+        let inner = &body[..close];
+        if let Some(v_start) = inner.find("<v>")
+            && let Some(v_end) = inner[v_start + 3..].find("</v>")
+        {
+            let raw = &inner[v_start + 3..v_start + 3 + v_end];
+            let val = if is_string {
+                raw.parse::<usize>().ok().and_then(|i| strings.get(i)).cloned().unwrap_or_default()
+            } else {
+                raw.to_string()
+            };
+            cells.insert((row, col), (is_string, val));
+        }
+    }
+    (sheet, strings, cells)
+}
+
+#[test]
+fn headerless_numeric_tables_across_lattice_hybrid_and_stream_keep_row0_numeric() {
+    let data = [
+        ["Opening balance", "329", "364", "240"],
+        ["Additions", "132", "141", "54"],
+        ["Remeasurement", "-36", "-23", "90"],
+        ["Closing balance", "425", "482", "384"],
+    ];
+    let xs = [40.0_f32, 230.0, 320.0, 410.0, 500.0];
+    let ys = [720.0_f32, 698.0, 676.0, 654.0, 632.0];
+
+    let make_pdf = |draw_h: bool, draw_v: bool| {
+        let mut c = String::new();
+        if draw_h {
+            for &y in &ys {
+                c += &format!("{} {} m {} {} l S\n", xs[0], y, xs[4], y);
+            }
+        }
+        if draw_v {
+            for &x in &xs {
+                c += &format!("{x} {} m {x} {} l S\n", ys[4], ys[0]);
+            }
+        }
+        for (ri, row) in data.iter().enumerate() {
+            let y = ys[ri] - 15.0;
+            text_at_size(&mut c, 10.0, xs[0] + 6.0, y, row[0]);
+            for ci in 1..4 {
+                text_right_size(&mut c, 10.0, xs[ci + 1] - 8.0, y, row[ci]);
+            }
+        }
+        page_pdf(&c)
+    };
+
+    let cancel = CancelToken::new();
+    for (label, draw_h, draw_v, want_method) in [
+        ("lattice", true, true, TableMethod::Lattice),
+        ("hybrid", true, false, TableMethod::Hybrid),
+        ("stream", false, false, TableMethod::Stream),
+    ] {
+        let doc = Document::from_bytes(make_pdf(draw_h, draw_v), None).unwrap();
+        let pass = Pass::sample(&doc, &cancel).unwrap();
+        let f = flow(&doc, &[0], &pass, &cancel).unwrap();
+        let tables: Vec<(usize, TableMethod, &Vec<Vec<String>>)> = f
+            .blocks
+            .iter()
+            .filter_map(|b| match &b.block {
+                Block::Table { rows, header_rows, method, .. } => Some((*header_rows, *method, rows)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(tables.len(), 1, "{label}: expected 1 table, got {tables:?}");
+        assert_eq!(tables[0].0, 0, "{label}: headerless numeric table must report header_rows == 0");
+        assert_eq!(tables[0].1, want_method, "{label}: unexpected method");
+        assert_eq!(tables[0].2.len(), 4, "{label}: all 4 rows preserved");
+
+        // JSON reports header_rows: 0.
+        #[cfg(feature = "json")]
+        {
+            let jv = f.to_json();
+            let j_tables: Vec<&serde_json::Value> = jv["blocks"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|b| b["kind"] == "table")
+                .collect();
+            assert_eq!(j_tables.len(), 1, "{label}: json table count");
+            assert_eq!(j_tables[0]["header_rows"], 0, "{label}: json header_rows must be 0: {jv}");
+        }
+
+        // Markdown stays valid GFM and keeps row 0 intact.
+        let mut md_buf = Vec::new();
+        export(&doc, &[0], &Options { format: Format::Markdown, ..Default::default() }, None, &cancel, &mut md_buf).unwrap();
+        let md = String::from_utf8(md_buf).unwrap();
+        assert!(md.contains("| Opening balance | 329 | 364 | 240 |"), "{label}: markdown dropped row 0:\n{md}");
+        assert!(md.contains("| --- | --- | --- | --- |"), "{label}: markdown missing GFM separator:\n{md}");
+
+        // HTML copy uses <td> (not <th>) for headerless row 0.
+        let mut copy = reader_export::Copy::default();
+        reader_export::copy_pages(&doc, 0..1, &pass, &cancel, &mut copy).unwrap();
+        let (_, html) = copy.finish_with_html();
+        assert!(html.contains("<td>Opening balance</td>"), "{label}: html copy should use <td> for row 0: {html}");
+        assert!(!html.contains("<th>"), "{label}: html copy must not emit <th> when header_rows == 0: {html}");
+
+        // DOCX does not mark row 0 as a repeating header row.
+        #[cfg(feature = "docx")]
+        {
+            let mut docx_buf = Vec::new();
+            export(&doc, &[0], &Options { format: Format::Docx, ..Default::default() }, None, &cancel, &mut docx_buf).unwrap();
+            let mut docx_zip = zip::ZipArchive::new(std::io::Cursor::new(&docx_buf)).unwrap();
+            let mut doc_xml = String::new();
+            std::io::Read::read_to_string(&mut docx_zip.by_name("word/document.xml").unwrap(), &mut doc_xml).unwrap();
+            assert!(!doc_xml.contains("<w:tblHeader/>"), "{label}: docx must not emit tblHeader when header_rows == 0");
+            assert!(doc_xml.contains("w:firstRow=\"0\""), "{label}: docx must set w:firstRow=\"0\" when header_rows == 0");
+        }
+
+        // XLSX stores row 0 amounts as numeric values, reconciles SUM(row 1..=3) == row 4, and
+        // does not freeze or autofilter row 1 as a header.
+        #[cfg(feature = "xlsx")]
+        {
+            let mut xlsx_buf = Vec::new();
+            export(&doc, &[0], &Options { format: Format::Xlsx, sheets: Sheets::Table, ..Default::default() }, None, &cancel, &mut xlsx_buf).unwrap();
+            let (sheet, _, cells) = xlsx_sheet_cells(&xlsx_buf, 1);
+            assert!(!sheet.contains("state=\"frozen\""), "{label}: xlsx must not freeze row 1 when header_rows == 0: {sheet}");
+            assert!(!sheet.contains("<autoFilter"), "{label}: xlsx must not autofilter row 1 when header_rows == 0: {sheet}");
+            for col in ["B", "C", "D"] {
+                let (is_str, ref val) = cells[&(1, col.to_string())];
+                assert!(!is_str, "{label}: cell {col}1 opening balance stored as text instead of number: {val:?}");
+                let sum: f64 = (1..=3)
+                    .map(|r| {
+                        let (s, v) = &cells[&(r, col.to_string())];
+                        assert!(!s, "{label}: cell {col}{r} must be numeric");
+                        v.parse::<f64>().unwrap()
+                    })
+                    .sum();
+                let (close_str, ref close_val) = cells[&(4, col.to_string())];
+                assert!(!close_str, "{label}: closing cell {col}4 must be numeric");
+                let closing: f64 = close_val.parse().unwrap();
+                assert!((sum - closing).abs() < 1e-6, "{label}: col {col} sum {sum} != closing {closing}");
+            }
+        }
+    }
+}
+
+#[test]
+fn rollforward_multi_tier_ruled_headers_stay_attached_and_reconcile() {
+    let mut c = String::new();
+    let rule = |out: &mut String, y: f32| {
+        *out += &format!("40 {y:.2} m 560 {y:.2} l S\n");
+    };
+    let col_right = [245.0_f32, 305.0, 365.0, 425.0, 485.0, 545.0];
+
+    // Table 1: title above top rule, 3-tier ruled header, 12pt empty spacer row, 5 data rows.
+    text_at_size(&mut c, 8.0, 44.0, 748.0, "Allowance rollforward schedule");
+    rule(&mut c, 744.0);
+    text_right_size(&mut c, 7.5, col_right[1], 734.0, "Stage 1");
+    text_right_size(&mut c, 7.5, col_right[3], 734.0, "Stage 2");
+    text_right_size(&mut c, 7.5, col_right[5], 734.0, "Total");
+    rule(&mut c, 730.0);
+    for (x, yr) in col_right.iter().zip(["2024", "2023", "2024", "2023", "2024", "2023"]) {
+        text_right_size(&mut c, 7.5, *x, 720.0, yr);
+    }
+    rule(&mut c, 718.0);
+    text_at_size(&mut c, 7.5, 44.0, 708.0, "In millions");
+    rule(&mut c, 706.0);
+    // 12pt empty spacer row between 706.0 and 694.0.
+    rule(&mut c, 694.0);
+    let t1_rows = [
+        ("Opening balance", ["329", "364", "240", "170", "569", "534"]),
+        ("Additions", ["132", "141", "54", "48", "186", "189"]),
+        ("Remeasurement", ["-36", "-23", "90", "115", "54", "92"]),
+        ("Reversals", ["-128", "-153", "-140", "-93", "-268", "-246"]),
+        ("Closing balance", ["297", "329", "244", "240", "541", "569"]),
+    ];
+    let mut y = 694.0;
+    for (label, vals) in t1_rows {
+        text_at_size(&mut c, 7.5, 44.0, y - 10.0, label);
+        for (x, v) in col_right.iter().zip(vals) {
+            text_right_size(&mut c, 7.5, *x, y - 10.0, v);
+        }
+        y -= 12.0;
+        rule(&mut c, y);
+    }
+
+    // 20pt whitespace gap below Table 1's bottom rule (634.0), then title flush above Table 2's
+    // top rule (604.0).
+    text_at_size(&mut c, 8.0, 44.0, 606.0, "Gross exposure breakdown");
+    rule(&mut c, 604.0);
+    text_right_size(&mut c, 7.5, col_right[1], 594.0, "Stage 1");
+    text_right_size(&mut c, 7.5, col_right[3], 594.0, "Stage 2");
+    text_right_size(&mut c, 7.5, col_right[5], 594.0, "Total");
+    rule(&mut c, 590.0);
+    for (x, yr) in col_right.iter().zip(["2024", "2023", "2024", "2023", "2024", "2023"]) {
+        text_right_size(&mut c, 7.5, *x, 580.0, yr);
+    }
+    rule(&mut c, 578.0);
+    text_at_size(&mut c, 7.5, 44.0, 568.0, "In millions");
+    rule(&mut c, 566.0);
+    // 12pt empty spacer row between 566.0 and 554.0.
+    rule(&mut c, 554.0);
+    let t2_rows: [(&str, [&str; 6]); 5] = [
+        ("Gross carrying amount", ["78,997", "81,687", "8,569", "7,109", "87,566", "88,796"]),
+        ("Breakdown", ["", "", "", "", "", ""]),
+        ("Current", ["78,377", "80,879", "6,596", "5,442", "84,973", "86,321"]),
+        ("Past due 1 to 30 days", ["612", "806", "1,003", "658", "1,615", "1,464"]),
+        ("Past due over 30 days", ["8", "2", "970", "1,009", "978", "1,011"]),
+    ];
+    let mut y2 = 554.0;
+    for (label, vals) in t2_rows {
+        text_at_size(&mut c, 7.5, 44.0, y2 - 10.0, label);
+        for (x, v) in col_right.iter().zip(vals) {
+            if !v.is_empty() {
+                text_right_size(&mut c, 7.5, *x, y2 - 10.0, v);
+            }
+        }
+        y2 -= 12.0;
+        rule(&mut c, y2);
+    }
+
+    let doc = Document::from_bytes(page_pdf(&c), None).unwrap();
+    let cancel = CancelToken::new();
+    let pass = Pass::sample(&doc, &cancel).unwrap();
+    let f = flow(&doc, &[0], &pass, &cancel).unwrap();
+    let tables: Vec<(usize, &Vec<Vec<String>>)> = f
+        .blocks
+        .iter()
+        .filter_map(|b| match &b.block {
+            Block::Table { rows, header_rows, .. } => Some((*header_rows, rows)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(tables.len(), 2, "expected 2 unified tables, got {}: {tables:?}", tables.len());
+    assert_eq!(tables[0].0, 1, "table 1 should have 1 unified header row");
+    assert_eq!(tables[1].0, 1, "table 2 should have 1 unified header row");
+    assert_eq!(tables[0].1.len(), 6, "table 1: 1 header + 5 data rows: {:?}", tables[0].1);
+    assert_eq!(tables[1].1.len(), 6, "table 2: 1 header + 5 data rows: {:?}", tables[1].1);
+    assert_eq!(tables[0].1[1][0], "Opening balance");
+    assert_eq!(tables[1].1[1][0], "Gross carrying amount");
+
+    let paras: Vec<String> = f
+        .blocks
+        .iter()
+        .filter_map(|b| match &b.block {
+            Block::Para(s) | Block::Heading { text: s, .. } => Some(plain(s)),
+            _ => None,
+        })
+        .collect();
+    assert!(paras.iter().any(|p| p.contains("Allowance rollforward schedule")), "missing title 1: {paras:?}");
+    assert!(paras.iter().any(|p| p.contains("Gross exposure breakdown")), "missing title 2 outside tables: {paras:?}");
+
+    #[cfg(feature = "xlsx")]
+    {
+        let mut xlsx_buf = Vec::new();
+        let report = export(&doc, &[0], &Options { format: Format::Xlsx, sheets: Sheets::Table, ..Default::default() }, None, &cancel, &mut xlsx_buf).unwrap();
+        assert_eq!(report.tables.len(), 2);
+
+        let (_, _, s1) = xlsx_sheet_cells(&xlsx_buf, 1);
+        for col in ["B", "C", "D", "E", "F", "G"] {
+            let (is_str, _) = &s1[&(2, col.to_string())];
+            assert!(!is_str, "sheet 1 {col}2 opening balance must be numeric");
+            let sum: f64 = (2..=5).map(|r| s1[&(r, col.to_string())].1.parse::<f64>().unwrap()).sum();
+            let close: f64 = s1[&(6, col.to_string())].1.parse().unwrap();
+            assert!((sum - close).abs() < 1e-6, "sheet 1 col {col}: sum {sum} != close {close}");
+        }
+
+        let (_, _, s2) = xlsx_sheet_cells(&xlsx_buf, 2);
+        for col in ["B", "C", "D", "E", "F", "G"] {
+            let (is_str, _) = &s2[&(2, col.to_string())];
+            assert!(!is_str, "sheet 2 {col}2 gross amount must be numeric");
+            let gross: f64 = s2[&(2, col.to_string())].1.parse().unwrap();
+            let sum: f64 = (4..=6).map(|r| s2[&(r, col.to_string())].1.parse::<f64>().unwrap()).sum();
+            assert!((sum - gross).abs() < 1e-6, "sheet 2 col {col}: sum {sum} != gross {gross}");
+        }
+    }
+}
+
+#[test]
+fn numeric_like_column_headers_stay_headers() {
+    type HeaderCase = (&'static str, [&'static str; 4], [[&'static str; 4]; 3]);
+    let cases: [HeaderCase; 4] = [
+        (
+            "years",
+            ["Metric", "2024", "2023", "2022"],
+            [["Revenue", "120", "145", "110"], ["Cost", "80", "95", "70"], ["Profit", "40", "50", "40"]],
+        ),
+        (
+            "paren-numbered",
+            ["Variable", "(1)", "(2)", "(3)"],
+            [["Intercept", "1.25", "1.40", "1.55"], ["Slope", "0.42", "0.38", "0.35"], ["R2", "0.81", "0.84", "0.87"]],
+        ),
+        (
+            "plain-numbered",
+            ["Metric", "1", "2", "3"],
+            [["Alpha", "120", "145", "110"], ["Beta", "80", "95", "70"], ["Gamma", "40", "50", "40"]],
+        ),
+        (
+            "percent-thresholds",
+            ["Model", "50%", "90%", "99%"],
+            [["Small", "1.2", "4.5", "9.1"], ["Medium", "2.4", "6.8", "14.2"], ["Large", "5.1", "11.3", "24.6"]],
+        ),
+    ];
+
+    let xs = [40.0_f32, 220.0, 310.0, 400.0, 490.0];
+    let ys = [720.0_f32, 698.0, 676.0, 654.0, 632.0];
+    let cancel = CancelToken::new();
+
+    for (name, head, body) in cases {
+        for (style, draw_h, draw_v) in [("lattice", true, true), ("hybrid", true, false), ("stream", false, false)] {
+            let mut c = String::new();
+            if draw_h {
+                for &y in &ys {
+                    c += &format!("{} {} m {} {} l S\n", xs[0], y, xs[4], y);
+                }
+            }
+            if draw_v {
+                for &x in &xs {
+                    c += &format!("{x} {} m {x} {} l S\n", ys[4], ys[0]);
+                }
+            }
+            for (ri, row) in std::iter::once(&head).chain(body.iter()).enumerate() {
+                let y = ys[ri] - 15.0;
+                text_at_size(&mut c, 10.0, xs[0] + 6.0, y, row[0]);
+                for ci in 1..4 {
+                    text_right_size(&mut c, 10.0, xs[ci + 1] - 8.0, y, row[ci]);
+                }
+            }
+            let doc = Document::from_bytes(page_pdf(&c), None).unwrap();
+            let pass = Pass::sample(&doc, &cancel).unwrap();
+            let f = flow(&doc, &[0], &pass, &cancel).unwrap();
+            let tables: Vec<usize> = f
+                .blocks
+                .iter()
+                .filter_map(|b| match &b.block {
+                    Block::Table { header_rows, .. } => Some(*header_rows),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(tables, vec![1], "{name}/{style}: expected header_rows == 1, got {tables:?}");
+        }
+    }
+}
+
+#[test]
+fn headerless_two_column_total_ruled_and_edge_headers() {
+    let cancel = CancelToken::new();
+
+    // 1. Two-column headerless hybrid table with 3 horizontal rules (including a subtotal/total
+    // rule after row 2): must stay header_rows == 0 and keep all 3 rows separate.
+    let mut c = String::new();
+    for y in [720.0_f32, 676.0, 654.0] {
+        c += &format!("40 {y} m 340 {y} l S\n");
+    }
+    for (y, label, val) in [(704.0, "Opening", "329"), (684.0, "Additions", "132"), (662.0, "Closing", "461")] {
+        text_at_size(&mut c, 10.0, 46.0, y, label);
+        text_right_size(&mut c, 10.0, 330.0, y, val);
+    }
+    let doc = Document::from_bytes(page_pdf(&c), None).unwrap();
+    let pass = Pass::sample(&doc, &cancel).unwrap();
+    let f = flow(&doc, &[0], &pass, &cancel).unwrap();
+    let tables: Vec<(usize, &Vec<Vec<String>>)> = f
+        .blocks
+        .iter()
+        .filter_map(|b| match &b.block {
+            Block::Table { header_rows, rows, .. } => Some((*header_rows, rows)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(tables.len(), 1, "expected 1 table: {tables:?}");
+    assert_eq!(tables[0].0, 0, "2-column headerless total-ruled table must report header_rows == 0");
+    assert_eq!(tables[0].1.len(), 3, "must not collapse opening rows into a header: {:?}", tables[0].1);
+
+    // 2. Percent-threshold header with a dash placeholder over a non-percent body stays a header,
+    // while a headerless table starting with currency values "$1 | $2 | $3" is header_rows == 0.
+    let xs = [40.0_f32, 220.0, 310.0, 400.0, 490.0];
+    let ys = [720.0_f32, 698.0, 676.0, 654.0, 632.0];
+    let build = |rows_data: [[&str; 4]; 4]| {
+        let mut s = String::new();
+        for &y in &ys {
+            s += &format!("{} {y} m {} {y} l S\n", xs[0], xs[4]);
+        }
+        for &x in &xs {
+            s += &format!("{x} {} m {x} {} l S\n", ys[4], ys[0]);
+        }
+        for (ri, row) in rows_data.iter().enumerate() {
+            let y = ys[ri] - 15.0;
+            text_at_size(&mut s, 10.0, xs[0] + 6.0, y, row[0]);
+            for ci in 1..4 {
+                text_right_size(&mut s, 10.0, xs[ci + 1] - 8.0, y, row[ci]);
+            }
+        }
+        Document::from_bytes(page_pdf(&s), None).unwrap()
+    };
+
+    let pct_doc = build([
+        ["Model", "50%", "90%", "—"],
+        ["Small", "1.2", "4.5", "9.1"],
+        ["Medium", "2.4", "6.8", "14.2"],
+        ["Large", "5.1", "11.3", "24.6"],
+    ]);
+    let pct_pass = Pass::sample(&pct_doc, &cancel).unwrap();
+    let pct_flow = flow(&pct_doc, &[0], &pct_pass, &cancel).unwrap();
+    let pct_hr: Vec<usize> = pct_flow.blocks.iter().filter_map(|b| match &b.block {
+        Block::Table { header_rows, .. } => Some(*header_rows),
+        _ => None,
+    }).collect();
+    assert_eq!(pct_hr, vec![1], "percent header with dash placeholder must stay header_rows == 1");
+
+    let cur_doc = build([
+        ["Item A", "$1", "$2", "$3"],
+        ["Item B", "$10", "$20", "$30"],
+        ["Item C", "$15", "$25", "$35"],
+        ["Total", "$26", "$47", "$68"],
+    ]);
+    let cur_pass = Pass::sample(&cur_doc, &cancel).unwrap();
+    let cur_flow = flow(&cur_doc, &[0], &cur_pass, &cancel).unwrap();
+    let cur_hr: Vec<usize> = cur_flow.blocks.iter().filter_map(|b| match &b.block {
+        Block::Table { header_rows, .. } => Some(*header_rows),
+        _ => None,
+    }).collect();
+    assert_eq!(cur_hr, vec![0], "currency amounts $1/$2/$3 must not be mistaken for column numbers");
+}
+
+#[cfg(feature = "xlsx")]
+#[test]
+fn xlsx_does_not_join_headerless_table_into_next_page_headed_table() {
+    let mut p1 = String::new();
+    let mut p2 = String::new();
+    for (ri, row) in [
+        ["Opening", "100", "200"],
+        ["Change", "25", "-10"],
+        ["Closing", "125", "190"],
+    ]
+    .iter()
+    .enumerate()
+    {
+        row3(&mut p1, 720.0 - 24.0 * ri as f32, row[0], row[1], row[2]);
+    }
+    for (ri, row) in [
+        ["Region", "Category", "Share"],
+        ["North", "Retail", "25%"],
+        ["South", "Energy", "40%"],
+    ]
+    .iter()
+    .enumerate()
+    {
+        row3(&mut p2, 720.0 - 24.0 * ri as f32, row[0], row[1], row[2]);
+    }
+    let doc = Document::from_bytes(two_pages(&p1, &p2), None).unwrap();
+    let cancel = CancelToken::new();
+    let mut xlsx = Vec::new();
+    let report = export(
+        &doc,
+        &[0, 1],
+        &Options { format: Format::Xlsx, sheets: Sheets::Table, ..Default::default() },
+        None,
+        &cancel,
+        &mut xlsx,
+    )
+    .unwrap();
+    assert_eq!(report.tables.len(), 2, "headerless page 1 table must stay separate from page 2 headed table");
+    let (s1, _, c1) = xlsx_sheet_cells(&xlsx, 1);
+    let (s2, _, _) = xlsx_sheet_cells(&xlsx, 2);
+    assert!(!s1.contains("state=\"frozen\""), "sheet 1 is headerless: {s1}");
+    assert!(s2.contains("state=\"frozen\""), "sheet 2 has a header: {s2}");
+    assert!(!c1[&(1, "B".into())].0, "sheet 1 B1 must be numeric");
 }

@@ -1,6 +1,7 @@
 //! macOS: an app bundle this user can replace updates itself (Hex's `macos.rs` and
 //! `staging.rs`). The update's zip is unpacked beside the installed bundle (same volume), its code
-//! signature must satisfy DAUST's notarized Developer ID requirement for the bundle id, and when
+//! signature must satisfy the requirement for the bundle id (`requirement`), after the release key's
+//! signature over the release's checksums was proven for the zip (`super::in_signed_sums`), and when
 //! the app quits (Restart to update, or any quit) the two bundles swap atomically (`renamex_np`
 //! with `RENAME_SWAP`). The old bundle stays beside it until the new version launches and removes
 //! it. A read-only or translocated location links to the DMG instead of escalating.
@@ -36,12 +37,11 @@ pub fn download_target() -> Option<&'static str> {
     Some(if cfg!(target_arch = "aarch64") { "macos-arm64-dmg" } else { "macos-x64-dmg" })
 }
 
-/// DAUST's Apple team, whose Developer ID signs the releases.
-const TEAM: &str = cli::macos::TEAM;
-
-/// A Developer ID application from DAUST's team, with this bundle id, notarized.
-fn requirement() -> String {
-    format!("anchor apple generic and identifier \"{BUNDLE_ID}\" and certificate 1[field.1.2.840.113635.100.6.2.6] exists and certificate leaf[field.1.2.840.113635.100.6.1.13] exists and certificate leaf[subject.OU] = \"{TEAM}\" and notarized")
+/// What the update's code signature must satisfy: this bundle id, from `team`'s Developer ID, notarized,
+/// when DAUST has one (`cli::macos::TEAM`).
+fn requirement(team: Option<&str>) -> String {
+    let Some(team) = team else { return format!("identifier \"{BUNDLE_ID}\"") };
+    format!("anchor apple generic and identifier \"{BUNDLE_ID}\" and certificate 1[field.1.2.840.113635.100.6.2.6] exists and certificate leaf[field.1.2.840.113635.100.6.1.13] exists and certificate leaf[subject.OU] = \"{team}\" and notarized")
 }
 
 /// What an unpacked update's folder beside the installed bundle is called; only this prefix is
@@ -80,7 +80,7 @@ fn stage_cli(fetch: &Fetch, version: &str) -> Option<cli::Staged> {
     std::fs::symlink_metadata(&path).ok()?;
     let staged = cli::installed(&path)
         .and_then(|installed| {
-            cli::macos::signed(&installed.path, &cli::macos::requirement(&format!("{BUNDLE_ID}.cli"))).map_err(|e| format!("{} isn't this app's CLI: {e}", installed.path.display()))?;
+            cli::macos::signed(&installed.path, &cli::macos::requirement(&format!("{BUNDLE_ID}.cli"), cli::macos::TEAM)).map_err(|e| format!("{} isn't this app's CLI: {e}", installed.path.display()))?;
             // `update` may have taken it past the app: never back.
             if let Some(current) = cli::version_of(&installed.path)
                 && cli::older(version, &current)
@@ -167,9 +167,10 @@ pub fn finish_on_launch() {
     }
 }
 
-/// The signature is checked on the unpacked bundle (`stage`).
-pub fn check_signed(_: &Fetch, _url: &str, _target: &Target, _version: &str) -> Result<(), String> {
-    Ok(())
+/// Before the zip is fetched: the release's signed SHA256SUMS names it. Its code signature is checked on
+/// the unpacked bundle (`stage`).
+pub fn check_signed(fetch: &Fetch, url: &str, target: &Target, version: &str) -> Result<(), String> {
+    super::in_signed_sums(fetch, url, target, version, &format!("{NAME}-{version}-macos-universal.zip"))
 }
 
 pub fn stage(fetch: &Fetch, archive: &Path, version: &str) -> Result<Staged, String> {
@@ -183,7 +184,7 @@ pub fn stage(fetch: &Fetch, archive: &Path, version: &str) -> Result<Staged, Str
     let unpacked = Command::new("/usr/bin/ditto").arg("-x").arg("-k").arg(archive).arg(&staging).stdin(Stdio::null()).status();
     let update = staging.join(format!("{NAME}.app"));
     let result = match unpacked {
-        Ok(s) if s.success() => verify_bundle(&update, version, &requirement()),
+        Ok(s) if s.success() => verify_bundle(&update, version, &requirement(cli::macos::TEAM)),
         Ok(s) => Err(format!("can't unpack the update ({s})")),
         Err(e) => Err(format!("can't run ditto: {e}")),
     };
@@ -213,7 +214,7 @@ fn verify_bundle(bundle: &Path, version: &str, requirement: &str) -> Result<(), 
     }
     let out = Command::new("/usr/bin/codesign").args(["--verify", "--deep", "--strict"]).arg(format!("-R={requirement}")).arg(bundle).stdin(Stdio::null()).output().map_err(|e| format!("can't run codesign: {e}"))?;
     if !out.status.success() {
-        return Err(format!("the update's code signature is not DAUST's notarized Developer ID: {}", String::from_utf8_lossy(&out.stderr).trim()));
+        return Err(format!("the update's code signature is not DAUST's: {}", String::from_utf8_lossy(&out.stderr).trim()));
     }
     Ok(())
 }
@@ -296,8 +297,8 @@ mod tests {
         bundle
     }
 
-    /// Only DAUST's notarized Developer ID, this bundle id and the offered version install
-    /// (a security check: the manifest isn't signed).
+    /// Only this bundle id and the offered version install, and with a team set only its notarized
+    /// Developer ID (a security check: the manifest isn't signed).
     #[test]
     fn only_the_expected_signature_identity_and_version_pass() {
         let root = std::env::temp_dir().join(format!("reader-macos-update-{}", std::process::id()));
@@ -306,7 +307,7 @@ mod tests {
         let plain = format!("identifier \"{BUNDLE_ID}\"");
         verify_bundle(&app, "9.9.9", &plain).unwrap();
         // An ad-hoc signature never satisfies the Developer ID requirement.
-        assert!(verify_bundle(&app, "9.9.9", &requirement()).unwrap_err().contains("code signature"));
+        assert!(verify_bundle(&app, "9.9.9", &requirement(Some("ABCDE12345"))).unwrap_err().contains("code signature"));
         assert!(verify_bundle(&app, "9.9.8", &plain).is_err());
         let other = bundle(&root.join("other"), "com.example.other", "9.9.9");
         assert!(verify_bundle(&other, "9.9.9", "identifier \"com.example.other\"").is_err());

@@ -49,7 +49,7 @@ fn the_app_is_told_of_the_four_small_model_files() {
         assert_eq!(sha.len(), 64, "{path}: a SHA-256 in hex");
         assert!(sha.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)), "{path}: lowercase hex");
         assert_eq!(url, format!("{base}/{sha}/{remote}"), "{path}");
-        assert!(url.starts_with("https://utachicodes.github.io/release/"), "{url}");
+        assert!(url.starts_with("https://different.utachi.website/release/"), "{url}");
         assert!(url.contains("/files/"), "{url}");
         assert!(!url.contains("huggingface"), "{url}");
         assert!(url.ends_with(&format!("/{sha}/{remote}")), "{url}");

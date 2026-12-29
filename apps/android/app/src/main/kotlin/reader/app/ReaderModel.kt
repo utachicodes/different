@@ -8,6 +8,7 @@ import android.content.ContentUris
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.net.Uri
@@ -66,6 +67,8 @@ import reader.engine.Link
 import reader.engine.NeedsPassword
 import reader.engine.OutlineItem
 import reader.engine.PageImage
+import reader.engine.PagePreset
+import reader.engine.PageTheme
 import reader.engine.Paragraph
 import reader.engine.Scan
 import reader.engine.SearchHit
@@ -87,7 +90,7 @@ import reader.pages.Pages
  */
 class ReaderModel(app: Application) : AndroidViewModel(app) {
     /** Why a document didn't open, which decides what its screen offers. */
-    enum class Failure { Gone, Damaged, Truncated, Unreadable, Other }
+    enum class Failure { Gone, Damaged, Truncated, Unreadable, Drm, FormatDisabled, DamagedDocument, Other }
 
     sealed interface State {
         data object Opening : State
@@ -132,10 +135,15 @@ class ReaderModel(app: Application) : AndroidViewModel(app) {
     /** Whole pages fit the screen (true), or the pages fill its width (remembered for every document). */
     val fitPage: StateFlow<Boolean> = _fitPage
 
-    private var darkPagesOverride: Boolean? = null
-    private val _darkPages = MutableStateFlow(false)
-    /** Settings supplies the initial paper; a change in the reader belongs to this document only. */
-    val darkPages: StateFlow<Boolean> = _darkPages
+    /** This document's page preset override (null: use the global default); set from the reader's More menu. */
+    private val _pageThemeOverride = MutableStateFlow<PagePreset?>(null)
+    /** A tab's pinned page preset, or null when it follows the global default. */
+    val pageThemeOverride: StateFlow<PagePreset?> = _pageThemeOverride
+    private val _pageTheme = MutableStateFlow(PageTheme.ORIGINAL)
+    /** The theme the pages are drawn in now. */
+    val pageTheme: StateFlow<PageTheme> = _pageTheme
+    /** Effective app dark (System/Light/Dark applied to the OS mode), kept current by the screen and resume. */
+    @Volatile private var appDark = false
     private val _dim = MutableStateFlow(false)
     /** Whether the pages are dimmed (remembered for every document). */
     val dim: StateFlow<Boolean> = _dim
@@ -185,6 +193,14 @@ class ReaderModel(app: Application) : AndroidViewModel(app) {
     private val settings by lazy { app.getSharedPreferences("reader", Context.MODE_PRIVATE) }
     // The document drawn: the opened one, then the document as edited (Pages.swap).
     private val doc: Document? get() = pages?.doc
+    /** Whether the open document is a PDF (the only editable format). */
+    val isPdf: Boolean get() = doc?.isPdf == true
+    /** Whether the open document accepts edits, markup and forms. */
+    val isEditable: Boolean get() = doc?.isEditable == true
+    /** Whether the open document can be written as a PDF copy. */
+    val canConvertToPdf: Boolean get() = doc?.canConvertToPdf == true
+    /** The open document's format name for messages. */
+    val formatName: String get() = doc?.formatName ?: ""
     private var pages: Pages? = null
     private var searchJob: Job? = null
 
@@ -353,7 +369,7 @@ class ReaderModel(app: Application) : AndroidViewModel(app) {
     private inline fun ifCurrent(gen: Long, f: () -> Unit): Boolean = synchronized(loadLock) { (gen == loads).also { if (it) f() } }
 
     private fun load(uri: Uri, password: String?) {
-        val paperOverride = darkPagesOverride
+        val presetOverride = _pageThemeOverride.value
         val gen = synchronized(loadLock) { ++loads }
         // Read where they're set (the main thread): a later load reads its own.
         val camera = at
@@ -396,8 +412,9 @@ class ReaderModel(app: Application) : AndroidViewModel(app) {
                         ?: throw java.io.FileNotFoundException(app.getString(R.string.gone))
                     val metrics = app.resources.displayMetrics
                     val previewWidth = min(480, min(metrics.widthPixels, metrics.heightPixels) / 3)
-                    val dark = paperOverride ?: settings.getBoolean(Prefs.DARK_PAGES, false)
-                    val p = Pages(d, previewWidth, tileBudget(), previewBudget(previewWidth), darkPages = dark)
+                    val dark = AppAppearance.isDark(app, (app.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES)
+                    val theme = PageThemePrefs.get(app).resolve(presetOverride, dark)
+                    val p = Pages(d, previewWidth, tileBudget(), previewBudget(previewWidth), pageTheme = theme)
                     opened = p
                     // A /GoToR link's file opens at the place the link names (a named destination in
                     // it, or a page and a top), not where it was read last.
@@ -420,7 +437,7 @@ class ReaderModel(app: Application) : AndroidViewModel(app) {
                 val shown = ifCurrent(gen) {
                     opened = null
                     pages = p
-                    _darkPages.value = p.darkPages
+                    _pageTheme.value = p.pageTheme
                     this@ReaderModel.name = name
                     pendingRemote = null
                     startPage = start
@@ -470,7 +487,10 @@ class ReaderModel(app: Application) : AndroidViewModel(app) {
                 val failure = when {
                     e is SecurityException || e is java.io.FileNotFoundException -> Failure.Gone
                     e is EngineException && e.status == STATUS_INVALID -> Failure.Damaged
+                    e is EngineException && e.status == STATUS_INVALID_DOCUMENT -> Failure.DamagedDocument
                     e is EngineException && e.status == STATUS_TRUNCATED -> Failure.Truncated
+                    e is EngineException && e.status == STATUS_DRM_PROTECTED -> Failure.Drm
+                    e is EngineException && e.status == STATUS_FORMAT_DISABLED -> Failure.FormatDisabled
                     e is EngineException && e.status == STATUS_IO || e is java.io.IOException -> Failure.Unreadable
                     else -> Failure.Other
                 }
@@ -561,10 +581,10 @@ class ReaderModel(app: Application) : AndroidViewModel(app) {
         l = {
             p.preview(0)?.let { bmp ->
                 p.removePreviewListener(l)
-                // Recents keeps the original page even when the preview on screen is dark.
-                val dark = p.darkPages
+                // Recents keeps the original page even when the preview on screen is themed.
+                val original = p.pageTheme.isOriginal
                 viewModelScope.launch(Dispatchers.IO) {
-                    if (dark) return@launch writeThumbnail(p.doc, u)
+                    if (!original) return@launch writeThumbnail(p.doc, u)
                     val f = recents.thumbnail(u)
                     f.parentFile?.mkdirs()
                     // At the size the recent list shows it (44 dp wide), not the preview's.
@@ -659,7 +679,7 @@ class ReaderModel(app: Application) : AndroidViewModel(app) {
         val w = (THUMB_DP * getApplication<Application>().resources.displayMetrics.density).roundToInt()
         val h = max(1, (w * size.height / size.width).roundToInt())
         val bmp = createBitmap(w, h)
-        val drawn = Cancel().use { d.renderInto(0, w / size.width, 0, 0, w, h, bmp, it) } != Document.FAILED
+        val drawn = Cancel().use { d.renderInto(0, w / size.width, 0, 0, w, h, bmp, it, theme = PageTheme.ORIGINAL) } != Document.FAILED
         if (drawn) runCatching {
             val f = recents.thumbnail(u)
             f.parentFile?.mkdirs()
@@ -917,11 +937,15 @@ class ReaderModel(app: Application) : AndroidViewModel(app) {
         _edits.value = null
         _annot.value = null
         _certified.value = 0
+        _signatureCount.value = 0
+        signatureCheckSeq++
+        _signatureCheck.value = null
         readOnly = false
         // Everything said about the document before goes with it (a new intent reuses the reader):
         // its notices, alerts, sheet and the pages just scanned in.
         _repaired.value = false
         repairedClosed = false
+        readOnlyDismissed = false
         _saveCopy.value = null
         _saveError.value = null
         _closing.value = false
@@ -947,7 +971,9 @@ class ReaderModel(app: Application) : AndroidViewModel(app) {
             oldPages?.close()
             oldDoc?.close()
         }
-        if (this.uri != uri) darkPagesOverride = null
+        if (this.uri != uri) {
+            _pageThemeOverride.value = null
+        }
         this.uri = uri
         name = null
         tries = 0
@@ -1020,14 +1046,32 @@ class ReaderModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch(Dispatchers.IO) { settings.edit { putBoolean(SHOW_NOTES, on) } }
     }
 
-    fun refreshDarkPages() {
-        if (pages != null) setDarkPages(darkPagesOverride ?: settings.getBoolean(Prefs.DARK_PAGES, false))
+    /** Re-reads Settings' page theme and the effective app dark mode, keeping this tab's override. */
+    fun refreshPageTheme() {
+        val app = getApplication<Application>()
+        val dark = AppAppearance.isDark(app, (app.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES)
+        appDark = dark
+        val theme = PageThemePrefs.get(app).resolve(_pageThemeOverride.value, appDark)
+        pages?.usePageTheme(theme)
+        _pageTheme.value = theme
     }
 
-    fun setDarkPages(on: Boolean) {
-        darkPagesOverride = on.takeIf { it != settings.getBoolean(Prefs.DARK_PAGES, false) }
-        pages?.useDarkPages(on)
-        _darkPages.value = on
+    /** The screen's effective app dark mode (System/Light/Dark applied to the OS mode). */
+    fun setAppDark(dark: Boolean) {
+        if (appDark == dark) return
+        appDark = dark
+        refreshPageTheme()
+    }
+
+    /** null uses the global default; a preset is always pinned, even when it matches the current default. */
+    fun setPagePreset(preset: PagePreset?) {
+        _pageThemeOverride.value = preset
+        val app = getApplication<Application>()
+        val dark = AppAppearance.isDark(app, (app.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES)
+        appDark = dark
+        val theme = PageThemePrefs.get(app).resolve(preset, appDark)
+        pages?.usePageTheme(theme)
+        _pageTheme.value = theme
     }
 
     fun setDim(on: Boolean) {
@@ -1126,6 +1170,11 @@ class ReaderModel(app: Application) : AndroidViewModel(app) {
 
     // The password goes straight to the session (which keeps its own copy, wiped with it), not kept here.
     private fun beginEditing(d: Document, key: Uri, password: String?, kept: Edit? = null) {
+        // Read-only formats have no edit session, journal or change path.
+        if (!d.isEditable) {
+            kept?.let(::endEdit)
+            return
+        }
         viewModelScope.launch(editor) {
             val e = kept ?: runCatching { Edit.begin(d, password, journalDir().path, key.toString()) }.getOrNull() ?: return@launch
             // The session is this coroutine's until the main thread takes it: ended here if it never does (another
@@ -1135,6 +1184,7 @@ class ReaderModel(app: Application) : AndroidViewModel(app) {
                 val n = e.recoverable()
                 val s = e.state()
                 val cert = e.certified()
+                val sigCount = e.signatures()
                 // The catalog's word on scripts: a few dictionary lookups, no VM.
                 val hints = d.scriptHints()
                 withContext(Dispatchers.Main) {
@@ -1160,6 +1210,7 @@ class ReaderModel(app: Application) : AndroidViewModel(app) {
                         addScans(it)
                     }
                     _certified.value = cert
+                    _signatureCount.value = sigCount
                     if (n == 0 && kept == null) scripts.begun(hints)
                 }
             } finally {
@@ -2005,6 +2056,16 @@ class ReaderModel(app: Application) : AndroidViewModel(app) {
         _repaired.value = false
     }
 
+    // ---- A read-only document ----
+
+    /** The read-only notice was closed for the open document (a new document shows it again). */
+    var readOnlyDismissed by mutableStateOf(false)
+        private set
+
+    fun dismissReadOnly() {
+        readOnlyDismissed = true
+    }
+
     // ---- Export (Word, Excel) ----
     //
     // The core writes the whole document as it's shown into a new file, unsaved edits and all (the
@@ -2037,6 +2098,13 @@ class ReaderModel(app: Application) : AndroidViewModel(app) {
         if (doc != null) _export.value = Export()
     }
 
+    /** Convert to PDF… in the More menu: the Export sheet, its PDF format picked. */
+    fun askConvertToPdf() {
+        val d = doc ?: return
+        if (!d.canConvertToPdf) return
+        _export.value = Export(format = Native.EXPORT_PDF)
+    }
+
     fun setExportFormat(format: Int) {
         _export.value = _export.value?.takeIf { it.running == null }?.copy(format = format, error = null) ?: return
     }
@@ -2063,7 +2131,11 @@ class ReaderModel(app: Application) : AndroidViewModel(app) {
         val base = FileNames.sanitizeSuggested(name, fallback)
             .replace(Regex("\\.pdf$", RegexOption.IGNORE_CASE), "")
             .ifBlank { fallback }
-        return base + if (format == Native.EXPORT_XLSX) ".xlsx" else ".docx"
+        return base + when (format) {
+            Native.EXPORT_XLSX -> ".xlsx"
+            Native.EXPORT_PDF -> ".pdf"
+            else -> ".docx"
+        }
     }
 
     /** Writes the file into the cache for the share sheet ([exported]). */
@@ -2119,9 +2191,9 @@ class ReaderModel(app: Application) : AndroidViewModel(app) {
                         uri?.let { _exported.value = it }
                     }
                     STATUS_CANCELLED -> _export.value = now.copy(running = null)
-                    STATUS_IO -> _export.value = now.copy(running = null, error = app.getString(R.string.export_cant_write))
+                    STATUS_IO -> _export.value = now.copy(running = null, error = if (e.format == Native.EXPORT_PDF) app.getString(R.string.convert_to_pdf_failed) else app.getString(R.string.export_cant_write))
                     NO_TABLES -> _export.value = now.copy(running = null, error = app.getString(R.string.export_no_tables))
-                    else -> _export.value = now.copy(running = null, error = app.getString(R.string.export_failed, why.ifEmpty { "$status" }))
+                    else -> _export.value = now.copy(running = null, error = if (e.format == Native.EXPORT_PDF) app.getString(R.string.convert_to_pdf_failed) else app.getString(R.string.export_failed, why.ifEmpty { "$status" }))
                 }
             }
         }
@@ -2453,6 +2525,45 @@ class ReaderModel(app: Application) : AndroidViewModel(app) {
     /** 0, or the document's certification level (1: filling breaks it): the pill while a field is filled. */
     val certified: StateFlow<Int> = _certified
 
+    private val _signatureCount = MutableStateFlow(0)
+    /** The open document's digital signature count (0: not signed). */
+    val signatureCount: StateFlow<Int> = _signatureCount
+
+    /** The open document's signatures being checked, or their reports (null: Signature details is closed). */
+    sealed interface SignatureCheck {
+        /** Verification is under way. */
+        data object Loading : SignatureCheck
+        /** Verified reports, as a JSON array (reader.signatures/1). */
+        data class Loaded(val json: String) : SignatureCheck
+        /** Verification couldn't run. */
+        data object Failed : SignatureCheck
+    }
+
+    private val _signatureCheck = MutableStateFlow<SignatureCheck?>(null)
+    /** The signature check while Signature details shows, or null when it's closed. */
+    val signatureCheck: StateFlow<SignatureCheck?> = _signatureCheck
+    private var signatureCheckSeq = 0
+
+    /** Verifies the saved document's signatures offline on the editor's thread, for Signature details. */
+    fun verifySignatures() {
+        val e = edit ?: return
+        val seq = ++signatureCheckSeq
+        _signatureCheck.value = SignatureCheck.Loading
+        viewModelScope.launch(editor) {
+            val json = runCatching { e.verifySignaturesJson() }.getOrNull()
+            withContext(Dispatchers.Main) {
+                if (edit === e && seq == signatureCheckSeq && _signatureCheck.value != null) {
+                    _signatureCheck.value = if (json == null) SignatureCheck.Failed else SignatureCheck.Loaded(json)
+                }
+            }
+        }
+    }
+
+    fun closeSignatures() {
+        signatureCheckSeq++
+        _signatureCheck.value = null
+    }
+
     /** The page view's: a page's fields as filled now. */
     var onFields: ((Int, List<Field>) -> Unit)? = null
 
@@ -2547,6 +2658,25 @@ class ReaderModel(app: Application) : AndroidViewModel(app) {
             val dir = File(getApplication<Application>().cacheDir, "print").apply { mkdirs() }
             val file = File(dir, "${java.util.UUID.randomUUID()}.pdf")
             val ok = runCatching { e.printCopy(file.path) == 0 }.getOrDefault(false)
+            if (!ok) file.delete()
+            withContext(Dispatchers.Main) { done(file.takeIf { ok }) }
+        }
+    }
+
+    /** A read-only document's print job as a PDF copy, written to the cache: [done] hears the file, or null. */
+    fun printPdfCopy(done: (File?) -> Unit) {
+        val d = doc ?: return done(null)
+        if (d.isPdf || !d.canConvertToPdf) return done(null)
+        viewModelScope.launch(Dispatchers.IO) {
+            val dir = File(getApplication<Application>().cacheDir, "print").apply { mkdirs() }
+            val file = File(dir, "${java.util.UUID.randomUUID()}.pdf")
+            val cancel = Cancel()
+            val ok = runCatching {
+                ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_WRITE_ONLY or ParcelFileDescriptor.MODE_CREATE or ParcelFileDescriptor.MODE_TRUNCATE).use { pfd ->
+                    d.export(Native.EXPORT_PDF, pfd.fd, cancel, LongArray(9)) == STATUS_OK
+                }
+            }.getOrDefault(false)
+            cancel.close()
             if (!ok) file.delete()
             withContext(Dispatchers.Main) { done(file.takeIf { ok }) }
         }
@@ -2741,6 +2871,9 @@ class ReaderModel(app: Application) : AndroidViewModel(app) {
         const val NO_TABLES = -1
         const val STATUS_INVALID = 3 // READER_STATUS_INVALID_PDF
         const val STATUS_TRUNCATED = 12 // READER_STATUS_TRUNCATED
+        const val STATUS_DRM_PROTECTED = 16 // READER_STATUS_DRM_PROTECTED
+        const val STATUS_INVALID_DOCUMENT = 17 // READER_STATUS_INVALID_DOCUMENT
+        const val STATUS_FORMAT_DISABLED = 18 // READER_STATUS_FORMAT_DISABLED
         const val FIT_PAGE = "fit_page"
 
         /** A full-screen document's notice closed (the key's prefix; the document's URI hashed after it). */

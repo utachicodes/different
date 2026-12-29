@@ -108,7 +108,7 @@ if $opt; then
 fi
 # The worker and its model store beside the module, with the release service models are fetched
 # from (the app's name comes from brand.sh, never written here).
-sed "s|%OCR_MODEL_BASE%|https://utachicodes.github.io/release/$LOWER/files/|g" \
+sed "s|%OCR_MODEL_BASE%|https://different.utachi.website/release/$LOWER/files/|g" \
   "$web/ocr/ocr-storage.js" > "$out/ocr/ocr-storage.js"
 cp "$web/ocr/ocr-worker.js" "$web/ocr/ocr-bridge.js" "$out/ocr/"
 # Local plugin engine: a separate module loaded only inside one dedicated Web Worker per enabled
@@ -153,7 +153,7 @@ fi
 cp "$web/sign/worker.js" "$out/sign/"
 cp apps/desktop/assets/icon/favicon.svg "$icons/icon-16.png" "$icons/icon-32.png" "$icons/apple-touch-icon.png" \
   "$icons/icon-192.png" "$icons/icon-512.png" "$icons/icon-maskable-192.png" "$icons/icon-maskable-512.png" "$out/"
-cp "$web/boot.js" "$web/notice.js" "$web/pwa.js" "$web/drive.js" "$out/"
+cp "$web/boot.js" "$web/appearance.js" "$web/notice.js" "$web/pwa.js" "$web/drive.js" "$out/"
 # The fonts an edit of page text falls back to, which the browser build fetches after its first
 # page rather than carry in app_bg.wasm (crates/ops/src/edit/chain.rs), with their licences.
 mkdir -p "$out/fonts"

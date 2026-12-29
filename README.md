@@ -35,9 +35,13 @@ Different opens, edits, signs, redacts and recognises text in PDFs. It is writte
 | **Automate** | Every tool is also a command with JSON output, and an MCP tool |
 | **Extend** | Local plugins with explicit permissions and no network access |
 
+## Download
+
+Get the app for macOS, Windows or Linux, or open it in the browser, at [different.utachi.website](https://different.utachi.website). It keeps itself up to date.
+
 ## Build and run
 
-There are no published installers yet, so build Different from source. You need [rustup](https://rustup.rs); it installs the Rust version pinned in `rust-toolchain.toml`. On Linux, also install `libxkbcommon-dev`, and `libxkbcommon-x11-0` for X11.
+You need [rustup](https://rustup.rs); it installs the Rust version pinned in `rust-toolchain.toml`. On Linux, also install `libxkbcommon-dev`, and `libxkbcommon-x11-0` for X11.
 
 ```sh
 git clone https://github.com/utachicodes/different.git
@@ -73,6 +77,14 @@ The site is static HTML in [`site/`](site), styled with DAUST's design tokens: n
 ```sh
 bash site/build.sh
 ```
+
+## Deployments
+
+| Environment | Branch | What it does |
+|---|---|---|
+| production | `main` | The live site, [different.utachi.website](https://different.utachi.website) |
+| dev | `dev` | The test site, [dev.different.utachi.website](https://dev.different.utachi.website) |
+| release | `release` | Builds, signs and publishes the apps, which the site and installed copies then pick up |
 
 ## Repository
 

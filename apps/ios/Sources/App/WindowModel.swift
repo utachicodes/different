@@ -207,6 +207,7 @@ final class WindowModel {
         let size = viewSize == .zero ? screen?.bounds.size ?? .zero : viewSize
         let view = CGSize(width: size.width - sidebarWidth, height: size.height), scale = viewSize == .zero ? screen?.scale ?? displayScale : displayScale
         let key = known?.id.uuidString
+        let appDark = PageThemePrefs.appDark(systemDark: UITraitCollection.current.userInterfaceStyle == .dark)
         DispatchQueue.global(qos: .userInitiated).async {
             let result = Result { () throws -> (PdfDocument, DocumentEdit?, TileStore, Int, Double?) in
                 let (doc, editor) = try Self.document(a, password: password, start: start, key: key)
@@ -225,7 +226,7 @@ final class WindowModel {
                 }
                 start = min(max(start, 0), doc.pageCount - 1)
                 let store = TileStore(budget: min(Int(ProcessInfo.processInfo.physicalMemory / 48), 128 << 20), workers: 3, name: "tiles")
-                Tiles.firstScreen(store, doc, sizes: doc.pageSizes, start: start, view: view, screenScale: scale)
+                Tiles.firstScreen(store, doc, sizes: doc.pageSizes, start: start, view: view, screenScale: scale, appDark: appDark)
                 return (doc, editor, store, start, offset)
             }
             DispatchQueue.main.async {
@@ -518,6 +519,12 @@ extension WindowModel {
             return Failure(name: a.name, reason: Strings.damaged, kind: .damaged, entry: entry)
         case READER_STATUS_TRUNCATED:
             return Failure(name: a.name, reason: Strings.truncated, kind: .damaged, entry: entry)
+        case READER_STATUS_DRM_PROTECTED:
+            return Failure(name: a.name, reason: Strings.openDrmBody, kind: .other, entry: entry)
+        case READER_STATUS_FORMAT_DISABLED:
+            return Failure(name: a.name, reason: Strings.openFormatDisabledGeneric, kind: .other, entry: entry)
+        case READER_STATUS_INVALID_DOCUMENT:
+            return Failure(name: a.name, reason: Strings.openDamagedDocument, kind: .damaged, entry: entry)
         default:
             return Failure(name: a.name, reason: e.localizedDescription, entry: entry)
         }

@@ -3,7 +3,7 @@
 //! its pixels are ready when the first frame is built. Everything else (other tabs, outline,
 //! text, OCR) waits until the first page is on screen.
 
-use crate::app::{Opened, RENDER_BUDGET};
+use crate::app::{Opened, RENDER_BUDGET, configure_budgets};
 use crate::session::{self, Session};
 use crate::tab::{Fit, Restore};
 use reader_core::{PageRenderer, PageTheme};
@@ -48,6 +48,8 @@ pub struct Boot {
     /// The window as the session left it, and the view last used (`session::LastView`).
     pub window: Option<crate::session::SavedWindow>,
     pub view: Option<crate::session::LastView>,
+    /// The OS dark-mode guess used to plan the first frame before Rune creates its window.
+    pub system_dark: bool,
 }
 
 static BOOT: OnceLock<Boot> = OnceLock::new();
@@ -95,6 +97,23 @@ pub fn viewport_guess(sidebar: bool, sidebar_w: f32, tabs: reader_core::tabs::Ta
 /// twice, at 2 and then at the real scale (1, 1.25 or 1.5 on most Windows and Linux displays).
 pub fn scale_guess() -> f32 {
     rune::primary_display_scale().unwrap_or(2.0)
+}
+
+/// Best-effort OS dark-mode estimate before Rune creates its window (`AppleInterfaceStyle` on
+/// macOS can lag Auto appearance; elsewhere false). Rune's `Cx::system_dark()` is authoritative
+/// and re-plans on frame 0 whenever the actual window appearance differs.
+pub fn system_dark_guess() -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        use objc2_foundation::{NSString, NSUserDefaults};
+        NSUserDefaults::standardUserDefaults()
+            .stringForKey(&NSString::from_str("AppleInterfaceStyle"))
+            .is_some_and(|s| s.to_string().eq_ignore_ascii_case("dark"))
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        false
+    }
 }
 
 /// The files the command line names. Rune's own flags and their values (`--window-script FILE`)
@@ -167,6 +186,8 @@ pub fn open_args(app: &mut crate::app::App, launch: rune::LaunchArgs) -> bool {
 
 /// Called first thing in `main` (not for headless runs, which open synchronously).
 pub fn start(session_on: bool) {
+    // Set the core budgets before the first page opens and queues its renders.
+    configure_budgets();
     let args: Vec<PathBuf> = file_args(rune::extra_args()).into_iter().map(|a| std::fs::canonicalize(a).unwrap_or_else(|_| PathBuf::from(a))).collect();
     let sess: Option<Session> = if session_on {
         crate::app::app_dirs().and_then(|d| session::load_for_launch(d.state())).or_else(session::load_web)
@@ -184,18 +205,20 @@ pub fn start(session_on: bool) {
     let renderer = Arc::new(crate::background::page_renderer(RENDER_BUDGET));
     let (tx, rx) = channel();
     let split = sess.as_ref().and_then(|s| s.split.clone());
+    let system_dark = system_dark_guess();
+    let app_dark = crate::appearance::dark(system_dark);
     if let Some(t) = tabs.get_mut(active) {
         t.started = true;
         // In a split, the first page renders for its pane.
         let guess = viewport_guess(sidebar, sidebar_w, sess.as_ref().map(|s| s.tab_layout).unwrap_or_default());
         let viewport = split.as_ref().filter(|sp| sp.tabs[sp.focus.min(1)] == active).map_or(guess, |sp| crate::split::guess(guess, sp));
-        open(t.id, t.path.clone(), Some((t.fit, t.restore, viewport, scale_guess(), crate::tab::default_page_theme())), renderer.clone(), tx.clone());
+        open(t.id, t.path.clone(), Some((t.fit, t.restore, viewport, scale_guess(), crate::tab::default_page_theme(app_dark))), renderer.clone(), tx.clone());
     }
     let sidebar_panel = sess.as_ref().map(|s| s.sidebar_panel.clone()).unwrap_or_default();
     let sync_two = sess.as_ref().is_some_and(|s| s.sync_two);
     let settings_page = sess.as_ref().map(|s| s.settings_page.clone()).unwrap_or_default();
     let (recent, recent_meta, folds, reading, tab_layout, tab_groups) = sess.map(|s| (s.recent, s.recent_meta, s.folds, s.reading, s.tab_layout, s.tab_groups)).unwrap_or_default();
-    let _ = BOOT.set(Boot { tab_layout, tab_groups, renderer, tx, rx: Mutex::new(Some(rx)), tabs: Mutex::new(tabs), active, sidebar, sidebar_panel, sidebar_w, recent, recent_meta, folds, reading, split, sync_two, settings_page, window, view });
+    let _ = BOOT.set(Boot { tab_layout, tab_groups, renderer, tx, rx: Mutex::new(Some(rx)), tabs: Mutex::new(tabs), active, sidebar, sidebar_panel, sidebar_w, recent, recent_meta, folds, reading, split, sync_two, settings_page, window, view, system_dark });
 }
 
 /// The tabs a launch shows, in order, and the one in front: the session's (none when they don't
@@ -310,10 +333,10 @@ pub fn open_now(id: u64, path: PathBuf, prerender: Option<Prerender>, renderer: 
         let t0 = Instant::now();
         // A certification can live only in the catalog. Avoid opening an editor
         // for documents without form fields and verify signatures only on request.
-        let (fields, scripts, signed) = if doc.info().has_form {
+        let (fields, scripts, signed) = if doc.capabilities().contains(reader_core::FormatCapabilities::FORMS) && doc.info().has_form {
             crate::edit::forms::load(&doc, &path)
         } else {
-            (Vec::new(), false, reader_ops::edit::EditDoc::has_doc_mdp(&doc))
+            (Vec::new(), false, doc.is_pdf() && reader_ops::edit::EditDoc::has_doc_mdp(&doc))
         };
         if !fields.is_empty() || scripts || signed {
             if std::env::var_os(crate::brand::env_var("TRACE")).is_some() {

@@ -20,7 +20,7 @@ use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-use reader_release::{cli, sums};
+use reader_release::cli;
 
 use super::{Fetch, Method, Why, protocol::Target};
 
@@ -99,20 +99,7 @@ pub fn finish_on_launch() {}
 /// Before the tarball is fetched: the release's signed SHA256SUMS (the CLI's manifest, the same
 /// release, publishes it) names it, for this version and platform, with the manifest's SHA-256.
 pub fn check_signed(fetch: &Fetch, url: &str, target: &Target, version: &str) -> Result<(), String> {
-    let name = url.rsplit('/').next().unwrap_or_default();
-    if !name.ends_with(&format!("-{version}-{TARGET}.tar.gz")) {
-        return Err(format!("the update {name} isn't the {TARGET} tarball of {version}"));
-    }
-    let (cli_url, release, _) = fetch.manifest(cli::ARTIFACT)?;
-    // The CLI is published just after the app: until then its checksums aren't there.
-    if release.release.version != version {
-        return Err(format!("the checksums of {version} aren't published yet"));
-    }
-    let checksums = release.release.target("sha256sums").ok_or("the release has no SHA256SUMS")?;
-    let sig = release.release.target("sha256sums-sig").filter(|t| t.size == 64).ok_or("the release's SHA256SUMS isn't signed")?;
-    let checksums = fs::read(fetch.file(&cli_url, checksums)?).map_err(|e| e.to_string())?;
-    let sig = fs::read(fetch.file(&cli_url, sig)?).map_err(|e| e.to_string())?;
-    sums::signed(&sums::release_key().ok_or("the release key doesn't read")?, &checksums, &sig, name, &target.sha256)
+    super::in_signed_sums(fetch, url, target, version, &format!("{}-{version}-{TARGET}.tar.gz", super::app()))
 }
 
 /// Unpacks the tarball beside it, to install at a quit or Restart to update.

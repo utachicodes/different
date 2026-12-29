@@ -72,7 +72,7 @@ final class SelectionDriver: NSObject, @preconcurrency UIEditMenuInteractionDele
         highlightDrag.allowedTouchTypes = [UITouch.TouchType.direct, .pencil].map { NSNumber(value: $0.rawValue) }
         highlightDrag.isEnabled = false
         scroll.addGestureRecognizer(highlightDrag)
-        setDarkPages(host.darkPages)
+        setPageTheme(host.pageTheme)
         for h in handles {
             h.isHidden = true
             h.addGestureRecognizer(UIPanGestureRecognizer(target: self, action: #selector(handleDrag(_:))))
@@ -82,8 +82,8 @@ final class SelectionDriver: NSObject, @preconcurrency UIEditMenuInteractionDele
         scroll.addInteraction(menu)
     }
 
-    func setDarkPages(_ dark: Bool) {
-        for h in handles { h.darkPages = dark }
+    func setPageTheme(_ theme: PageTheme) {
+        for h in handles { h.pageTheme = theme }
     }
 
     // MARK: Work
@@ -193,7 +193,7 @@ final class SelectionDriver: NSObject, @preconcurrency UIEditMenuInteractionDele
 
     /// Marks the selection now, if there is one.
     func markNow(_ kind: DocumentEdit.Kind) -> Bool {
-        guard isActive else { return false }
+        guard host.session.isEditable, isActive else { return false }
         mark(kind)
         return true
     }
@@ -386,24 +386,32 @@ final class SelectionDriver: NSObject, @preconcurrency UIEditMenuInteractionDele
     }
 
     func editMenuInteraction(_ interaction: UIEditMenuInteraction, menuFor configuration: UIEditMenuConfiguration, suggestedActions: [UIMenuElement]) -> UIMenu? {
-        UIMenu(children: [
-            UIAction(title: Strings.highlight, image: UIImage(systemName: "highlighter")) { [weak self] _ in self?.mark(.highlight) },
-            // Beside Highlight, as the desktop's: a highlight carrying a note.
-            UIAction(title: Strings.addNote, image: UIImage(systemName: "text.bubble")) { [weak self] _ in self?.note() },
-            UIAction(title: Strings.underline, image: UIImage(systemName: "underline")) { [weak self] _ in self?.mark(.underline) },
-            UIAction(title: Strings.strike, image: UIImage(systemName: "strikethrough")) { [weak self] _ in self?.mark(.strike) },
-            UIAction(title: Strings.editText, image: UIImage(systemName: "character.cursor.ibeam")) { [weak self] _ in self?.editText() },
-            UIAction(title: Strings.copy, image: UIImage(systemName: "doc.on.doc")) { [weak self] _ in self?.copyText() },
-            UIMenu(title: Strings.colour, image: UIImage(systemName: "paintpalette"), children: Palette.Markup.allCases.map { c in
+        var items: [UIMenuElement] = []
+        if host.session.isEditable {
+            items += [
+                UIAction(title: Strings.highlight, image: UIImage(systemName: "highlighter")) { [weak self] _ in self?.mark(.highlight) },
+                // Beside Highlight, as the desktop's: a highlight carrying a note.
+                UIAction(title: Strings.addNote, image: UIImage(systemName: "text.bubble")) { [weak self] _ in self?.note() },
+                UIAction(title: Strings.underline, image: UIImage(systemName: "underline")) { [weak self] _ in self?.mark(.underline) },
+                UIAction(title: Strings.strike, image: UIImage(systemName: "strikethrough")) { [weak self] _ in self?.mark(.strike) },
+                UIAction(title: Strings.editText, image: UIImage(systemName: "character.cursor.ibeam")) { [weak self] _ in self?.editText() },
+            ]
+        }
+        items.append(UIAction(title: Strings.copy, image: UIImage(systemName: "doc.on.doc")) { [weak self] _ in self?.copyText() })
+        if host.session.isEditable {
+            items.append(UIMenu(title: Strings.colour, image: UIImage(systemName: "paintpalette"), children: Palette.Markup.allCases.map { c in
                 UIAction(title: c.name, image: Self.swatch(c.color), state: host.session.marksColour == c ? .on : .off) { [weak self] _ in
                     self?.host.session.marksColour = c
                     self?.showMenu()
                 }
-            }),
+            }))
+        }
+        items += [
             UIAction(title: Strings.lookUp, image: UIImage(systemName: "character.book.closed")) { [weak self] _ in self?.lookUp() },
             UIAction(title: Strings.share, image: UIImage(systemName: "square.and.arrow.up")) { [weak self] _ in self?.share() },
             UIAction(title: Strings.selectAll, image: UIImage(systemName: "checkmark.circle")) { [weak self] _ in self?.selectAll() },
-        ])
+        ]
+        return UIMenu(children: items)
     }
 }
 
@@ -419,12 +427,12 @@ final class SelectionHandle: UIView {
     private(set) var caretRect: CGRect = .zero
     private static let knobSize: CGFloat = 10
 
-    var darkPages = false {
+    var pageTheme: PageTheme = .original {
         didSet { recolour() }
     }
 
     private func recolour() {
-        let colour = darkPages ? Palette.darkPageAccent : Palette.handle
+        let colour = pageTheme.isDark ? Palette.darkPageAccent : Palette.handle
         bar.backgroundColor = colour
         knob.backgroundColor = colour
     }

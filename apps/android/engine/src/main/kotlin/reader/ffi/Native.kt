@@ -14,7 +14,7 @@ import reader.engine.BuildConfig
  */
 object Native {
     /** The C interface version this app reads (READER_ABI_VERSION). */
-    const val ABI = 52
+    const val ABI = 55
     /** Per-tab audio indicator states (READER_TAB_AUDIO_*). */
     const val TAB_AUDIO_NONE = 0
     const val TAB_AUDIO_PLAYING = 1
@@ -24,6 +24,27 @@ object Native {
     const val EXPORT_TEXT = 1
     const val EXPORT_DOCX = 2
     const val EXPORT_XLSX = 3
+    const val EXPORT_PDF = 4
+    /** Document formats (READER_FORMAT_*) and the built-in format mask bits (READER_FORMAT_BIT_*). */
+    const val FORMAT_PDF = 0
+    const val FORMAT_EPUB = 1
+    const val FORMAT_DJVU = 2
+    const val FORMAT_OFD = 3
+    const val FORMAT_OTHER = 255
+    const val FORMAT_BIT_EPUB = 1 shl 0
+    const val FORMAT_BIT_DJVU = 1 shl 1
+    const val FORMAT_BIT_OFD = 1 shl 2
+    /** Document capabilities (READER_CAP_*). */
+    const val CAP_FIXED_PAGE = 1L shl 0
+    const val CAP_REFLOWABLE = 1L shl 1
+    const val CAP_EDITABLE = 1L shl 2
+    const val CAP_FORMS = 1L shl 6
+    const val CAP_SCRIPTS = 1L shl 14
+    const val CAP_CONVERT_TO_PDF = 1L shl 17
+    /** [lastStatus]'s format-related codes (READER_STATUS_*). */
+    const val DRM_PROTECTED = 16
+    const val INVALID_DOCUMENT = 17
+    const val FORMAT_DISABLED = 18
     /** [repairs]' kinds (READER_REPAIR_*). */
     const val REPAIR_XREF_REBUILT = 0
     const val REPAIR_STREAM_LENGTH = 1
@@ -101,8 +122,22 @@ object Native {
     external fun render(doc: Long, page: Int, scale: Float, x: Int, y: Int, width: Int, height: Int, pixels: ByteBuffer, stride: Int, cancel: Long, flags: Int): Int
     /** As [render], straight into an ARGB_8888 [bitmap]'s pixels at its top-left (locked for the call): no copy. */
     external fun renderBitmap(doc: Long, page: Int, scale: Float, x: Int, y: Int, width: Int, height: Int, bitmap: Bitmap, cancel: Long, flags: Int): Int
+    /** As [renderBitmap], themed by READER_PAGE_THEME_* bits ([theme]): READER_RENDER_DARK_PAGES in [flags] is ignored. */
+    external fun renderBitmapThemed(doc: Long, page: Int, scale: Float, x: Int, y: Int, width: Int, height: Int, bitmap: Bitmap, cancel: Long, flags: Int, theme: Long): Int
     /** As [render], with the annotation at place [hidden] of the page's /Annots left out. */
     external fun renderHiding(doc: Long, page: Int, scale: Float, x: Int, y: Int, width: Int, height: Int, pixels: ByteBuffer, stride: Int, cancel: Long, flags: Int, hidden: Int): Int
+    /** As [renderHiding], themed by READER_PAGE_THEME_* bits ([theme]): READER_RENDER_DARK_PAGES in [flags] is ignored. */
+    external fun renderHidingThemed(doc: Long, page: Int, scale: Float, x: Int, y: Int, width: Int, height: Int, pixels: ByteBuffer, stride: Int, cancel: Long, flags: Int, theme: Long, hidden: Int): Int
+    /** The paper colour of [theme] (READER_PAGE_THEME_* bits), as 0x00RRGGBB. */
+    external fun pageThemePaper(theme: Long): Int
+    /** The ink colour of [theme], as 0x00RRGGBB. */
+    external fun pageThemeInk(theme: Long): Int
+    /** Whether [theme] draws light ink on dark paper. */
+    external fun pageThemeIsDark(theme: Long): Boolean
+    /** WCAG 2.1 contrast ratio of two 0x00RRGGBB colours. */
+    external fun pageThemeContrast(paperRgb: Int, inkRgb: Int): Float
+    /** [inkRgb] adjusted toward >= 7:1 contrast with [paperRgb], keeping its hue when possible; 0x00RRGGBB. */
+    external fun pageThemeImproveInk(paperRgb: Int, inkRgb: Int): Int
     external fun thumbnail(doc: Long, page: Int, maxWidth: Int, maxHeight: Int, pixels: ByteBuffer, stride: Int, cancel: Long, size: IntArray): Int
     external fun textOpen(doc: Long, page: Int): Long
     external fun textChars(text: Long): ByteBuffer
@@ -209,6 +244,18 @@ object Native {
     const val LAYER_TOGGLE_NOT_FOUND = 3
     /** sizeof(ReaderLayerRow): 32 bytes. */
     const val LAYER_ROW = 32
+    /** The document's format (FORMAT_*). Cheap. */
+    external fun documentFormat(doc: Long): Int
+    /** The document's capability bits (CAP_*). Cheap. */
+    external fun documentCapabilities(doc: Long): Long
+    /** Whether the document accepts an edit session. Cheap. */
+    external fun documentIsEditable(doc: Long): Boolean
+    /** The document's format name for messages (e.g. "EPUB", "PDF"). Cheap. */
+    external fun documentFormatName(doc: Long): String
+    /** Which built-in formats may open (FORMAT_BIT_*); set before opening. */
+    external fun setEnabledFormats(mask: Int)
+    external fun enabledFormats(): Int
+    external fun registeredFormats(): Int
     /** Whether the document declares layers the panel can show. Cheap: nothing is built. */
     external fun documentHasLayers(doc: Long): Boolean
     /** Bumped on every change to the layer state: tiles of another generation are stale. */
@@ -560,6 +607,8 @@ object Native {
     external fun editReduceToTarget(edit: Long, maxBytes: Long, path: String?, fd: Int, cancel: Long, report: LongArray?): Int
     /** How many digital signatures the document has (0: not signed); a reduced copy has none. */
     external fun editSignatures(edit: Long): Int
+    /** Verifies the saved document's signatures offline: a JSON array of signature reports, null on failure; eutlDir: local EU Trusted List folder (null: none). */
+    external fun editVerifySignatures(edit: Long, eutlDir: String?): String?
 
     // Forms and signatures (crates/ffi/src/edit/forms.rs), through the edit session.
     /** A page's form fields, a record per widget: fieldsItems, fieldsOptions, fieldsStrings, fieldsFree. */
@@ -685,6 +734,8 @@ object Native {
     external fun paragraphCarets(paragraph: Long): ByteBuffer
     /** The last preview drawn into pixels (direct, RGBA premultiplied), its top-left at page point x, y. */
     external fun paragraphDraw(paragraph: Long, scale: Float, x: Float, y: Float, width: Int, height: Int, pixels: ByteBuffer, stride: Int, flags: Int): Int
+    /** As [paragraphDraw], themed by READER_PAGE_THEME_* bits ([theme]): READER_RENDER_DARK_PAGES in [flags] is ignored. */
+    external fun paragraphDrawThemed(paragraph: Long, scale: Float, x: Float, y: Float, width: Int, height: Int, pixels: ByteBuffer, stride: Int, flags: Int, theme: Long): Int
     /** Two floats: the share of its size that fits text, and that size (0: none fits). */
     external fun paragraphFit(paragraph: Long, text: String): ByteArray?
     external fun paragraphFree(paragraph: Long)

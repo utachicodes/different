@@ -13,7 +13,7 @@ final class ReaderSession: Hashable, Identifiable {
     /// The document: as opened, then as edited once pages move (its text, links and pages).
     private(set) var document: PdfDocument
     /// The reader menu overrides Settings for this open document only.
-    var darkPagesOverride: Bool?
+    var pageThemeOverride: PagePreset?
     /// The document the pages render from: the one opened, then as edited.
     @ObservationIgnored private(set) var pagesDocument: PdfDocument
     /// Each page's revision: an edit that redraws a page moves it on (its old images go as the new
@@ -38,6 +38,8 @@ final class ReaderSession: Hashable, Identifiable {
 
     /// The file was damaged and repaired for viewing (the file on disk unchanged): the notice shows.
     var repaired = false
+    /// The read-only notice was put away for this document (kept as long as its tab).
+    var readOnlyDismissed = false
     /// The colour each tool's new marks take, its own (the last picked stays): to begin with,
     /// legible on white paper: red ink and shapes, yellow notes, black text boxes; and text marks
     /// (from the selection's menu) yellow.
@@ -443,7 +445,12 @@ final class ReaderSession: Hashable, Identifiable {
             layerSnapshot = document.layers()
             layerGeneration = document.layerGeneration
         }
-        editing = (document as? FfiDocument).map { Editing(document: $0, url: url, key: entry.uuidString, password: password, begun: editor) }
+        // A read-only format has no edits and needs no journal: never begin an editing session for it.
+        if document.isEditable, let ffi = document as? FfiDocument {
+            editing = Editing(document: ffi, url: url, key: entry.uuidString, password: password, begun: editor)
+        } else {
+            editing = nil
+        }
         self.store = store
         sizes = document.pageSizes
         self.entry = entry
@@ -498,6 +505,14 @@ final class ReaderSession: Hashable, Identifiable {
     }
 
     var title: String { document.title ?? name }
+    /// Whether this document can be edited, annotated or signed.
+    var isEditable: Bool { document.isEditable && editing != nil }
+    /// Whether a read-only document can be converted to an editable PDF copy.
+    var canConvertToPdf: Bool { document.canConvertToPdf }
+    /// Whether this is a PDF (printing it as it is needs no conversion).
+    var isPdf: Bool { document.isPdf }
+    /// Its format as its reader names it.
+    var formatName: String { document.formatName }
 
     /// The folder the document is in, by the name Files gives it (the app's own folder by the app's):
     /// asking the file system for it waits for the first page.
@@ -532,8 +547,10 @@ final class ReaderSession: Hashable, Identifiable {
     }
 
     /// The system's print panel for the document's own file (its bytes as they are: nothing
-    /// redrawn or re-encoded).
+    /// redrawn or re-encoded). A non-PDF is converted to a PDF copy first: the print panel only
+    /// takes PDFs.
     func print() {
+        guard document.isPdf else { return printConverted() }
         // A scripted document: what's typed goes in, its Will Print scripts run, and the job is
         // its print copy (form values drawn, no form or scripts left), then Did Print.
         guard scripts.runs, let editing else { return present(print: url) }
@@ -551,6 +568,35 @@ final class ReaderSession: Hashable, Identifiable {
                 self.present(print: ok ? spool : self.url) { [weak self] in
                     if ok { try? FileManager.default.removeItem(at: spool.deletingLastPathComponent()) }
                     self?.scripts.didPrint()
+                }
+            }
+        }
+    }
+
+    /// Prints a non-PDF by converting it to a temporary PDF copy, then removing the copy once
+    /// the print panel closes.
+    private func printConverted() {
+        guard document.canConvertToPdf, let ffi = document as? FfiDocument else { return }
+        let name = self.name
+        let spool = URL.temporaryDirectory.appending(path: "print-\(UUID().uuidString)").appending(path: "\(name).pdf")
+        let cancel = Cancel()
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            try? FileManager.default.createDirectory(at: spool.deletingLastPathComponent(), withIntermediateDirectories: true)
+            let (status, _, _) = ffi.export(format: UInt32(READER_EXPORT_PDF), to: spool, cancel: cancel)
+            DispatchQueue.main.async { [weak self] in
+                MainActor.assumeIsolated {
+                    guard let self else {
+                        try? FileManager.default.removeItem(at: spool.deletingLastPathComponent())
+                        return
+                    }
+                    guard status == READER_STATUS_OK else {
+                        try? FileManager.default.removeItem(at: spool.deletingLastPathComponent())
+                        self.fail(Strings.convertToPdfFailed, about: nil) { [weak self] in self?.print() }
+                        return
+                    }
+                    self.present(print: spool) {
+                        try? FileManager.default.removeItem(at: spool.deletingLastPathComponent())
+                    }
                 }
             }
         }
@@ -582,7 +628,21 @@ final class ReaderSession: Hashable, Identifiable {
     func rename(to newName: String, done: @escaping @MainActor (Bool) -> Void) {
         let target = FileName.target(url, newName)
         guard target != url else { return done(true) }
-        guard let editing, !editing.readOnly else { return done(false) }
+        // A read-only document has no editing session to move its file: move it directly.
+        guard let editing else {
+            do {
+                try FileName.move(url, to: target)
+                url = target
+                name = newName
+                onRenamed?(target, newName)
+                done(true)
+            } catch {
+                DebugLog.write("rename failed: \(error)")
+                done(false)
+            }
+            return
+        }
+        guard !editing.readOnly else { return done(false) }
         editing.rename(to: target) { [weak self] error in
             if let error { DebugLog.write("rename failed: \(error)") }
             guard error == nil, let self else { return done(false) }
@@ -740,11 +800,15 @@ final class ReaderSession: Hashable, Identifiable {
     /// Export: the one under way; Share's file (for the share sheet) or, Excel with no tables, the
     /// offer of Word instead (a failure is the error pill's); the Export sheet's file (to save where
     /// the reader picks) or why it made none (said in the sheet).
+    var exportShown = false
+    var exportFormat: ExportFormat = .word
     var exporting: ExportJob?
     var exported: ExportedFile?
     var exportProblem: ExportProblem?
     var exportToSave: ExportedFile?
     var exportNote: ExportProblem?
+    /// Change page colours…: the reader's Settings sheet, with the custom colour editor open.
+    var settingsShown = false
     /// Share: the system sheet shows; what one of the app's own actions in it does once it's gone.
     var shareShown = false
     @ObservationIgnored var afterShare: (() -> Void)?
@@ -1583,7 +1647,7 @@ final class ReaderSession: Hashable, Identifiable {
     /// The current match (`all`: every match) replaced with `replacement`, as the desktop's find bar
     /// does, one step to undo; then the search again, and what it did said.
     func replace(all: Bool) {
-        guard replacing == nil, editing != nil else { return }
+        guard replacing == nil, isEditable else { return }
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !q.isEmpty else { return }
         let hit: (page: Int, span: Range<Int>)?
@@ -1650,7 +1714,7 @@ private final class ReplacedBox: @unchecked Sendable {
 /// The page surface in SwiftUI.
 struct PageSurface: UIViewControllerRepresentable {
     let session: ReaderSession
-    @Environment(\.darkPages) private var darkPages
+    @Environment(\.pageTheme) private var pageTheme
     let dimmed: Bool
     let fitPage: Bool
     var showNotes = true
@@ -1659,7 +1723,7 @@ struct PageSurface: UIViewControllerRepresentable {
     func makeUIViewController(context: Context) -> ReaderController { ReaderController(session: session) }
     func updateUIViewController(_ controller: ReaderController, context: Context) {
         controller.setStrip(top)
-        controller.setPageColours(dark: darkPages, dimmed: dimmed)
+        controller.setPageColours(theme: pageTheme, dimmed: dimmed)
         controller.setFitPage(fitPage)
         controller.notes.setShown(showNotes)
     }
@@ -1670,7 +1734,7 @@ struct PageSurface: UIViewControllerRepresentable {
 struct TabSurface: UIViewControllerRepresentable {
     let session: ReaderSession
     let tabs: WindowTabs
-    @Environment(\.darkPages) private var darkPages
+    @Environment(\.pageTheme) private var pageTheme
     let dimmed: Bool
     let fitPage: Bool
     var showNotes = true
@@ -1681,7 +1745,7 @@ struct TabSurface: UIViewControllerRepresentable {
         let c = tabs.surface(for: session)
         host.show(c)
         c.setStrip(strip)
-        c.setPageColours(dark: darkPages, dimmed: dimmed)
+        c.setPageColours(theme: pageTheme, dimmed: dimmed)
         c.setFitPage(fitPage)
         c.notes.setShown(showNotes)
     }
