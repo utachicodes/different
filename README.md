@@ -25,7 +25,7 @@ Different opens, edits, signs, redacts and recognises text in PDFs. It is writte
 | | |
 |---|---|
 | **Read** | Tabs, split view, outline, layers, search, bookmarks, dark pages, 3D and media annotations |
-| **Edit** | Change text, images and tables inside the PDF, keeping the original fonts |
+| **Edit** | Change text, its font, size and colour, images and tables inside the PDF |
 | **Mark up** | Highlights, notes, drawings, stamps, measurements |
 | **Redact** | Removes the text, paths and pixels from the file, then checks nothing is left |
 | **Recognise** | Makes scanned pages searchable, offline |

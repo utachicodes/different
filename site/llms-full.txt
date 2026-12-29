@@ -185,6 +185,10 @@ different export report.pdf --to xlsx -o report.xlsx
 # Edit text in place preserving original embedded fonts
 different edit-text invoice.pdf --page 1 --match "Net 30" --text "Net 15" -o invoice-new.pdf
 
+# Change a paragraph's font, size and colour, or make matched words bold
+different edit-text invoice.pdf --page 1 --block 2 --font Georgia --size 12 --color "#153b6a" -o invoice-styled.pdf
+different edit-text invoice.pdf --page 1 --match "Net 30" --bold -o invoice-bold.pdf
+
 # Permanently redact PII patterns and hidden metadata with verification
 different redact filing.pdf --pattern email --pattern iban --remove-hidden -o filing-redacted.pdf --json
 

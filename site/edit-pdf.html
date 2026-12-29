@@ -136,7 +136,8 @@
     <section>
       <h2>What you can change</h2>
       <dl class="list">
-        <div><dt>Text</dt><dd>Select any paragraph or line to move it, drag its side handles to change its width and reflow the lines, double click to type in place, or press Delete to remove it. Find and replace works across the whole document.</dd></div>
+        <div><dt>Text</dt><dd>Click any text and type. Drag it to move it, drag its side handles to change its width and reflow the lines, or press Escape and then Delete to remove it. Find and replace works across the whole document.</dd></div>
+        <div><dt>Font and style</dt><dd>While you type, a small bar changes the font, size and colour and turns bold or italic on and off, for the words you selected or the whole paragraph.</dd></div>
         <div><dt>Images</dt><dd>Select any existing or added image to move it, nudge it with the arrow keys, resize it with eight handles, replace it or delete it. Shared images on other pages stay untouched, and unused image data is dropped when you save.</dd></div>
         <div><dt>Tables</dt><dd>Click a cell in a bordered or plain table to edit its text in place and step between cells with Tab. Add or delete rows and columns, or delete the table, updating borders and cell shading while keeping untouched rows and surrounding content as they are. When a table holds drawings, images, reusable forms or clipped content that cannot be moved safely, Different leaves it alone and says why.</dd></div>
         <div><dt>Desktop and web</dt><dd>The same Edit tool runs on macOS, Windows, Linux and in the browser, with the same bundled fallback fonts, image drops and instant undo.</dd></div>
@@ -164,6 +165,10 @@ different runs invoice.pdf --pages 1 --json
 
 <span class="c"># Change a line, keeping its font</span>
 different edit-text invoice.pdf --page 1 --match "Net 30" --text "Net 15" -o invoice-net15.pdf
+
+<span class="c"># Change a paragraph’s font, size and colour, or make a few words bold</span>
+different edit-text invoice.pdf --page 1 --block 2 --font Georgia --size 12 --color "#153b6a" -o invoice-styled.pdf
+different edit-text invoice.pdf --page 1 --match "Net 30" --bold -o invoice-bold.pdf
 
 <span class="c"># Move a paragraph or reflow its width</span>
 different move-text invoice.pdf --page 1 --block 2 --dx 24 --dy -12 -o invoice-moved.pdf
