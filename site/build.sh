@@ -5,9 +5,9 @@
 # Without either, the pages are built on their own in a second or two and nothing links to /app/.
 set -euo pipefail
 cd "$(dirname "$0")"
-SITE_URL="${SITE_URL:-https://utachicodes.github.io/different}"
+SITE_URL="${SITE_URL:-https://different.utachi.website}"
 SITE_URL="${SITE_URL%/}"
-RELEASE_CHANNEL="${RELEASE_CHANNEL:-$([ "$SITE_URL" = "https://utachicodes.github.io/different" ] && echo stable || echo dev)}"
+RELEASE_CHANNEL="${RELEASE_CHANNEL:-$([ "$SITE_URL" = "https://different.utachi.website" ] && echo stable || echo dev)}"
 APP_VERSION="${APP_VERSION:-$(sed -n 's/^version = "\([^"]*\)"/\1/p' ../apps/desktop/Cargo.toml | head -n 1)}"
 OUT="dist/different"
 APP="${WEB_APP_DIR:-}"
@@ -83,7 +83,7 @@ render site.webmanifest "$OUT/site.webmanifest"
 
 # The sizes of the downloads the page offers first, and the dev build they're from, as the release
 # service has them now. Best effort: when it can't be reached, the page leaves them out.
-release=https://utachicodes.github.io/release/different/desktop/$RELEASE_CHANNEL
+release=https://different.utachi.website/release/different/desktop/$RELEASE_CHANNEL
 fill=()
 for target in $(grep -o '%SIZE:[a-z0-9-]*%' index.html || true | sed 's/%SIZE:\(.*\)%/\1/' | sort -u); do
   bytes=$(curl -fsIL --max-time 10 "$release/$target" 2>/dev/null | tr -d '\r' | awk 'tolower($1) == "content-length:" { n = $2 } END { print n }') || bytes=
@@ -129,7 +129,7 @@ site_path="/${OUT#dist/}"
 {
   printf '%s/*\n  Content-Security-Policy: %s\n' "$site_path" "default-src 'self'; script-src 'self'; img-src 'self' data:; style-src 'self'; connect-src 'self'; frame-ancestors 'none'"
   if [ -n "$APP" ]; then
-    printf '%s/*\n  ! Content-Security-Policy\n  Content-Security-Policy: %s\n' "$app_path" "default-src 'self'; script-src 'self' 'wasm-unsafe-eval' https://accounts.google.com/gsi/client; worker-src 'self'; img-src 'self' data:; media-src 'self' blob:; style-src 'unsafe-inline'; connect-src 'self' https://utachicodes.github.io https://accounts.google.com/gsi/ https://www.googleapis.com; frame-src https://accounts.google.com/gsi/; frame-ancestors 'none'"
+    printf '%s/*\n  ! Content-Security-Policy\n  Content-Security-Policy: %s\n' "$app_path" "default-src 'self'; script-src 'self' 'wasm-unsafe-eval' https://accounts.google.com/gsi/client; worker-src 'self'; img-src 'self' data:; media-src 'self' blob:; style-src 'unsafe-inline'; connect-src 'self' https://different.utachi.website https://accounts.google.com/gsi/ https://www.googleapis.com; frame-src https://accounts.google.com/gsi/; frame-ancestors 'none'"
   fi
 } > "$OUT/_headers"
 

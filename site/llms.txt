@@ -2,7 +2,7 @@
 
 > Different is a free, open source (MIT / Apache-2.0), local-first PDF viewer, editor, CLI, and MCP server built in Rust by DAUST. It runs on macOS, Windows, Linux, and in the browser via WebAssembly with zero document uploads, zero accounts, zero ads, and no built-in AI features.
 
-Different is engineered headless-first around shared Rust crates (`reader-core`, `reader-ops`, `reader-ocr`, `reader-export`). Every interactive capability in the desktop and web app—including in-place content-stream text editing, permanent verified redaction, offline on-device OCR, annotations, AcroForms, signatures, page assembly, document comparison, and structured export to Markdown, Word, and Excel—is also exposed through 91 `different` CLI commands and a built-in local Model Context Protocol (MCP) server.
+Different is engineered headless-first around shared Rust crates (`reader-core`, `reader-ops`, `reader-ocr`, `reader-export`). Every interactive capability in the desktop and web app—including in-place content-stream text editing, permanent verified redaction, offline on-device OCR, annotations, AcroForms, signatures, page assembly, document comparison, and structured export to Markdown, Word, and Excel—is also exposed through 92 `different` CLI commands and a built-in local Model Context Protocol (MCP) server.
 
 ## Product & Feature Guides
 
@@ -14,12 +14,12 @@ Different is engineered headless-first around shared Rust crates (`reader-core`,
 - [Edit PDF Locally](%SITE_URL%/edit-pdf/): direct PDF content-stream text editing preserving embedded fonts, forms, signatures, annotations, and page organization
 - [Permanent PDF Redaction](%SITE_URL%/redact-pdf/): verified glyph-level content-stream removal, vector path clipping, image pixel overwrite, hidden metadata scrubbing, and full file rewrite
 - [Offline On-Device OCR](%SITE_URL%/ocr-pdf/): Apple Vision on macOS/iOS, Windows OCR and local PP-OCR via pure-Rust `rten`, and on-demand SIMD128 WebAssembly OCR in the browser
-- [Headless CLI & MCP Server](%SITE_URL%/cli-mcp/): all 91 `different` CLI commands, versioned JSON schemas, parallel JSONL `batch` pipelines, `different mcp`, and desktop `--mcp` bridge
+- [Headless CLI & MCP Server](%SITE_URL%/cli-mcp/): all 92 `different` CLI commands, versioned JSON schemas, parallel JSONL `batch` pipelines, `different mcp`, and desktop `--mcp` bridge
 - [Security Architecture](%SITE_URL%/security/): zero-upload execution, strict CSP, sandboxed PDF scripts/media/forms, memory-only optional Google Drive token, and root-confined MCP
 - [Merge PDF](%SITE_URL%/merge-pdf/): combine PDFs or page ranges locally, keeping bookmarks, form fields and attachments (`different merge`)
 - [Split PDF](%SITE_URL%/split-pdf/): split by page count, at pages or by bookmarks, or extract pages to a new PDF (`different split`, `different pages`)
 - [Reduce PDF File Size](%SITE_URL%/compress-pdf/): lossless, balanced, smallest or target size compression with a check that every page opens (`different compress`, `different optimize`)
-- [Sign PDF](%SITE_URL%/sign-pdf/): handwritten signatures, signature fields, and PAdES certificate signing with PKCS#12, PEM, DER, macOS Keychain, Windows Personal store or PKCS#11 cards and tokens; offline verification (`different sign`, `different verify`)
+- [Sign PDF](%SITE_URL%/sign-pdf/): handwritten signatures, signature fields, and PAdES certificate signing with PKCS#12, PEM, DER, macOS Keychain, Windows Personal store, PKCS#11 cards and tokens, or CSC API v2 cloud certificates on desktop and CLI; opt-in EU Trusted List (EUTL) verification and offline checking (`different sign`, `different verify`)
 - [PDF to Word](%SITE_URL%/pdf-to-word/): local .docx export with Word heading styles, lists, tables, footnotes, links and figures (`different export --to docx`)
 - [PDF to Excel](%SITE_URL%/pdf-to-excel/): local .xlsx table extraction with auto, lattice and stream detection, multi page tables kept together and side by side tables kept apart (`different export --to xlsx`)
 - [Check a Redaction](%SITE_URL%/check-redaction/): how to tell whether a black box left text or images in a PDF, check it locally, and redact it properly
@@ -36,4 +36,4 @@ Different is engineered headless-first around shared Rust crates (`reader-core`,
 ## Optional
 
 - [DAUST](https://www.daust.org): maker of Different (Dakar American University of Science and Technology)
-- [Contact](mailto:help@utachicodes.github.io): support and privacy inquiries
+- [Contact](mailto:help@different.utachi.website): support and privacy inquiries

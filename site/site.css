@@ -141,7 +141,7 @@ pre .c { color: #9fb6d3; }
 .act .ok, .act.done svg { display: none; }
 .act.done .ok { display: block; }
 .later { color: var(--fg3); font-size: .8rem; }
-.fine { padding: .75rem .4rem 0; font-size: .82rem; }
+.fine { padding: .75rem .4rem .3rem; color: var(--fg3); font-size: .82rem; line-height: 1.55; }
 .fine a { color: var(--accent); text-decoration: underline; }
 
 /* Footer */

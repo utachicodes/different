@@ -10,13 +10,13 @@
 - License: MIT OR Apache-2.0
 - Current Release Version: %APP_VERSION%
 - Maker: DAUST, Dakar American University of Science and Technology (https://www.daust.org)
-- Contact: help@utachicodes.github.io
+- Contact: help@different.utachi.website
 
 ---
 
 ## 1. Core Principles
 
-1. **Free and open source forever**: Every feature—text editing, permanent redaction, offline OCR, Word/Excel/Markdown export, document comparison, certificate signatures, the 91 command CLI, and the MCP server—is included under `MIT OR Apache-2.0`. No paywalls, no watermarks, no accounts.
+1. **Free and open source forever**: Every feature—text editing, permanent redaction, offline OCR, Word/Excel/Markdown export, document comparison, certificate signatures, the 92 command CLI, and the MCP server—is included under `MIT OR Apache-2.0`. No paywalls, no watermarks, no accounts.
 2. **100% local-first**: Opening, rendering, searching, editing, annotating, filling forms, signing, redacting, scanning, OCR, and exporting execute strictly on the user's device in Rust or in-tab WebAssembly. Different has no cloud PDF-processing backend.
 3. **Zero built-in AI bloat**: Different has no built-in chat sidebar, no summarizer, and makes zero remote AI model calls.
 4. **First-class agent & developer automation**: Built headless-first around shared Rust crates (`reader-core`, `reader-ops`, `reader-ocr`, `reader-export`, `reader-mcp`). Everything the app can do is available via the `different` CLI with versioned JSON schemas (`reader.<name>/1`) and via an opt-in local MCP server (`different mcp` or desktop `--mcp`) for OpenCode, Claude Desktop, Cursor, Codex, or custom MCP clients.
@@ -36,32 +36,32 @@ brew install different-cli
 
 - macOS & Linux:
   ```sh
-  curl -fsSL https://utachicodes.github.io/release/different/cli/%RELEASE_CHANNEL%/install-sh | sh
+  curl -fsSL https://different.utachi.website/release/different/cli/%RELEASE_CHANNEL%/install-sh | sh
   ```
 - Windows (PowerShell):
   ```powershell
-  irm https://utachicodes.github.io/release/different/cli/%RELEASE_CHANNEL%/install-ps1 | iex
+  irm https://different.utachi.website/release/different/cli/%RELEASE_CHANNEL%/install-ps1 | iex
   ```
 
 ### Direct Desktop Downloads (Channel: `%RELEASE_CHANNEL%`)
 
 - **macOS (universal Apple silicon & Intel)**:
-  - Disk image (`.dmg`): https://utachicodes.github.io/release/different/desktop/%RELEASE_CHANNEL%/macos-arm64-dmg
-  - Archive (`.zip`): https://utachicodes.github.io/release/different/desktop/%RELEASE_CHANNEL%/macos-arm64
+  - Disk image (`.dmg`): https://different.utachi.website/release/different/desktop/%RELEASE_CHANNEL%/macos-arm64-dmg
+  - Archive (`.zip`): https://different.utachi.website/release/different/desktop/%RELEASE_CHANNEL%/macos-arm64
 - **Windows**:
-  - Installer x64: https://utachicodes.github.io/release/different/desktop/%RELEASE_CHANNEL%/windows-x64-setup
-  - Installer ARM64: https://utachicodes.github.io/release/different/desktop/%RELEASE_CHANNEL%/windows-arm64-setup
-  - Portable `.exe` x64: https://utachicodes.github.io/release/different/desktop/%RELEASE_CHANNEL%/windows-x64-portable
-  - Portable `.exe` ARM64: https://utachicodes.github.io/release/different/desktop/%RELEASE_CHANNEL%/windows-arm64-portable
+  - Installer x64: https://different.utachi.website/release/different/desktop/%RELEASE_CHANNEL%/windows-x64-setup
+  - Installer ARM64: https://different.utachi.website/release/different/desktop/%RELEASE_CHANNEL%/windows-arm64-setup
+  - Portable `.exe` x64: https://different.utachi.website/release/different/desktop/%RELEASE_CHANNEL%/windows-x64-portable
+  - Portable `.exe` ARM64: https://different.utachi.website/release/different/desktop/%RELEASE_CHANNEL%/windows-arm64-portable
 - **Linux**:
-  - AppImage x64: https://utachicodes.github.io/release/different/desktop/%RELEASE_CHANNEL%/linux-x64-appimage
-  - AppImage ARM64: https://utachicodes.github.io/release/different/desktop/%RELEASE_CHANNEL%/linux-arm64-appimage
-  - `.deb` (Debian/Ubuntu) x64: https://utachicodes.github.io/release/different/desktop/%RELEASE_CHANNEL%/linux-x64-deb
-  - `.deb` (Debian/Ubuntu) ARM64: https://utachicodes.github.io/release/different/desktop/%RELEASE_CHANNEL%/linux-arm64-deb
-  - `.rpm` (Fedora/RHEL) x64: https://utachicodes.github.io/release/different/desktop/%RELEASE_CHANNEL%/linux-x64-rpm
-  - `.rpm` (Fedora/RHEL) ARM64: https://utachicodes.github.io/release/different/desktop/%RELEASE_CHANNEL%/linux-arm64-rpm
-  - `.tar.gz` x64: https://utachicodes.github.io/release/different/desktop/%RELEASE_CHANNEL%/linux-x64
-  - `.tar.gz` ARM64: https://utachicodes.github.io/release/different/desktop/%RELEASE_CHANNEL%/linux-arm64
+  - AppImage x64: https://different.utachi.website/release/different/desktop/%RELEASE_CHANNEL%/linux-x64-appimage
+  - AppImage ARM64: https://different.utachi.website/release/different/desktop/%RELEASE_CHANNEL%/linux-arm64-appimage
+  - `.deb` (Debian/Ubuntu) x64: https://different.utachi.website/release/different/desktop/%RELEASE_CHANNEL%/linux-x64-deb
+  - `.deb` (Debian/Ubuntu) ARM64: https://different.utachi.website/release/different/desktop/%RELEASE_CHANNEL%/linux-arm64-deb
+  - `.rpm` (Fedora/RHEL) x64: https://different.utachi.website/release/different/desktop/%RELEASE_CHANNEL%/linux-x64-rpm
+  - `.rpm` (Fedora/RHEL) ARM64: https://different.utachi.website/release/different/desktop/%RELEASE_CHANNEL%/linux-arm64-rpm
+  - `.tar.gz` x64: https://different.utachi.website/release/different/desktop/%RELEASE_CHANNEL%/linux-x64
+  - `.tar.gz` ARM64: https://different.utachi.website/release/different/desktop/%RELEASE_CHANNEL%/linux-arm64
 <!--app-->
 - **Web Browser (Desktop & Mobile Web)**:
   - Runs locally via WebAssembly at %SITE_URL%/app/ with offline Service Worker caching and optional direct Google Drive open/save.
@@ -83,16 +83,22 @@ brew install different-cli
 ### Reading, Tabs & Plugins (1.1 to 1.4)
 - Horizontal or vertical tabs (Settings, the command palette, or Ctrl/Cmd+Shift+V), with named, coloured, collapsible tab groups; Duplicate tab in the tab context menu opens the same file again in a separate tab; Split View side by side or stacked.
 - All tools, in the toolbar's menu, and the Tools menu list every PDF tool in four groups (organize, optimize and protect, convert and export, inspect); any of them can be added to the toolbar with Customize toolbar.
-- Dark pages: light text on dark paper for reading, photos keep their colours, saving and printing use the original.
+- App appearance: follow the system, or keep the app light or dark, on desktop, web, iOS and Android.
+- Page appearance: follow the app, or show pages as Original, Sepia, Sage, Dark or Custom. Custom sets paper and text hex colours, with six starter pairs and a low-contrast check. Override the page appearance for one tab, and choose whether dark pages keep or invert image colours. Prints and exports keep the original colours.
 - Desktop File menu: `Print…` opens the system print dialog, `Print all tabs…` combines every open PDF tab into one print-ready job, and `Save as PDF…` writes the print-ready PDF to a file.
 - A touch reader for phone browsers with a selection loupe and inline form filling.
 - Open PDFs reload when another app rewrites or replaces them. With unsaved changes, Different asks first (Save a copy, Save anyway, Discard changes).
+- Text markup on desktop and web: Highlight, Underline and Strike-through are separate default toolbar buttons. Each remembers its own colour for the session. Use its arrow to recolour a selected mark of the same kind. Customize toolbar lets you remove or reorder the buttons.
 - Drawing tools: freehand, line, arrow, rectangle and ellipse, line width 1 to 8 pt, Shift snapping (an ellipse becomes a circle), a rotate handle, and end handles for lines and arrows (`different annotate move --rotate DEG` or `--start X,Y --end X,Y`).
 - Local plugins (`plugin.toml`) run on isolated workers with explicit capability grants and no network access; they add commands, sidebar panels, tools, selection actions, exports, page lenses, overlays and vector stamps (`different plugin`).
 
 ### Certificate Signatures & PAdES (1.4)
-- Sign copies with PKCS#12, PEM, DER, macOS Keychain, Windows Personal store or PKCS#11 certificates, PAdES B-B, B-T, B-LT and B-LTA, as approval or certification signatures, visible or invisible, keeping earlier signatures intact (`different sign`, `different certs`).
+- Sign copies with PKCS#12, PEM, DER, macOS Keychain, Windows Personal store or PKCS#11 certificates, or with a remote cloud certificate service through CSC API v2 (ETSI TS 119 432) on desktop and the CLI, PAdES B-B, B-T, B-LT and B-LTA, as approval or certification signatures, visible or invisible, keeping earlier signatures intact (`different sign`, `different certs`).
+- Cloud certificate signing uses HTTPS with OAuth 2.0 (PKCE, client credentials or an access token) and approves with a PIN, a one-time code or browser approval; an optional custom CA certificate supports local TLS bridges. Only the signature digest and sign-in or approval details are sent; the PDF stays on the device. OAuth tokens stay in memory only and are not persisted across restarts.
 - Verify signer trust, timestamps, validation evidence and permissions in the Signatures panel or with `different verify` / `different signatures`; extract the exact signed revision (`different verify --signed-version N`) and compare it with the current document in Split View.
+- On desktop, Settings > Signatures controls EU Trusted List verification and saved cloud providers. Add provider checks an HTTPS CSC v2 service before saving its name, address, optional client ID and optional CA file path. Pick a saved provider or Custom server under Sign with a certificate > Cloud.
+- Opt-in EU Trusted List (EUTL, ETSI TS 119 612) verification is off by default with no network traffic when off. It verifies the signed EU LOTL against pinned Official Journal of the EU C/2026/1944 certificates and national TSLs, caches a compact local index, and classifies QES, QESeal, AdES-QC, AdESeal-QC and AdES alongside X.509 qcStatements. The CLI accepts `--eutl`, `--eutl-refresh` and offline `--eutl-dir`. MCP stays strictly offline and read-only, reporting qualification fields when present.
+- iOS and Android inspect and verify cryptographic signatures and view eIDAS qualification details, including parsed qcStatements. The browser app shows parsed qcStatements and verifies offline against a chosen root; it does not use live CSC signing or download trusted lists.
 - Signing is offline by default; a timestamp server (`--tsa`) receives only the signature hash (B-LTA also the document hash). Revocation data for B-LT and B-LTA comes from local CRL and OCSP files (`--crl`, `--ocsp`, DER), embedded in the document security store; nothing is fetched for it.
 - The signing library (`reader-sign`) also accepts a caller-managed key, such as one in a remote signing service: the caller signs the digest and the result is checked against the certificate before timestamping or writing.
 - `different mcp` can sign only with one certificate named by `--allow-signing <SHA256>`.
@@ -131,8 +137,8 @@ brew install different-cli
 ### 100% Offline On-Device OCR (%SITE_URL%/ocr-pdf/)
 - Turns scanned PDFs, camera captures, and images into selectable, searchable text layers with reading-order blocks, lines, words, quads, and confidence scores—with zero uploads.
 - **macOS & iOS**: Apple Vision framework (on-device, zero extra model downloads).
-- **Windows**: Windows native text recognition plus local open-source Apache-2.0 PP-OCR models (~31 MB, downloaded once from `utachicodes.github.io/release/different/files/`, SHA-256 verified, run via pure-Rust `rten`).
-- **Linux**: local open-source Apache-2.0 PP-OCR models via `rten` (~31 MB, downloaded once from `utachicodes.github.io/release/different/files/` the first time a scanned page is viewed, SHA-256 verified; models a package includes are used as they are).
+- **Windows**: Windows native text recognition plus local open-source Apache-2.0 PP-OCR models (~31 MB, downloaded once from `different.utachi.website/release/different/files/`, SHA-256 verified, run via pure-Rust `rten`).
+- **Linux**: local open-source Apache-2.0 PP-OCR models via `rten` (~31 MB, downloaded once from `different.utachi.website/release/different/files/` the first time a scanned page is viewed, SHA-256 verified; models a package includes are used as they are).
 - **Android**: local PP-OCR models downloaded once on first camera scan, SHA-256 verified.
 - **Browser (WebAssembly)**: standalone on-demand `ocr-wasm` worker compiled with `opt-level = 3` for WASM SIMD128; never bundled into initial page load; loads only when a scanned page is viewed (a PDF with its own text fetches nothing), and its model download can be cancelled; verifies model SHA-256 hashes; runs in two cancellable stages (detection then recognition) inside the tab.
 - **Desktop and browser controls**: File > Recognise all pages and File > Save searchable PDF run batch recognition (with progress and cancel) and write a copy with an invisible text layer. Settings > Text recognition includes an Automatic text recognition switch (on by default, stored as `auto-ocr` in `settings.toml`) that stops background recognition while keeping manual recognition available.
@@ -151,7 +157,7 @@ brew install different-cli
 
 ---
 
-## 4. Complete `different` CLI Reference (91 Commands)
+## 4. Complete `different` CLI Reference (92 Commands)
 
 Page: %SITE_URL%/cli-mcp/
 
@@ -160,7 +166,7 @@ All commands support `--json` with versioned schemas (`reader.<name>/1`), unifor
 - **Inspect (18)**: `info`, `outline`, `links`, `annotations`, `forms`, `scripts`, `attachments`, `media`, `fonts`, `runs`, `blocks`, `images`, `models` (alias `3d`), `layers`, `destinations`, `labels`, `standards`, `takeoff`
 - **Extract, Search & OCR (10)**: `text`, `words`, `chars`, `hidden`, `export`, `search`, `find`, `grep`, `ocr`, `textdiff`
 - **Render & Compare (5)**: `render`, `print` (writes a print-ready PDF with `-o`, or prints one or more PDFs silently with `--printer` or `--default-printer`), `printers` (lists installed printers, paper sizes, and trays), `diff`, `overlay`
-- **Edit, Forms, Redact & Scan (20)**: `edit-text`, `move-text`, `edit-table`, `replace`, `edit-image`, `add-text`, `add-image`, `draw`, `annotate`, `scale`, `measure`, `link`, `stamp` (alias `watermark`), `number`, `form`, `script`, `redact`, `create`, `images-to-pdf`, `scan`
+- **Edit, Forms, Redact & Scan (21)**: `edit-text`, `move-text`, `edit-table`, `replace`, `edit-image`, `add-text`, `add-image`, `draw`, `annotate`, `scale`, `measure`, `link`, `stamp` (alias `watermark`), `number`, `form`, `script`, `redact`, `create`, `images-to-pdf`, `scan`, `convert`
 - **Assemble, Optimize & Security (27)**: `merge`, `split`, `pages`, `replace-pages`, `rotate`, `crop`, `resize`, `nup`, `booklet`, `margins`, `header-footer`, `watermarks`, `greyscale`, `pdfa`, `accessibility-repair`, `compress`, `optimize`, `repair`, `encrypt`, `decrypt`, `metadata`, `layer`, `attach`, `dest`, `page-labels`, `viewer`, `transition`
 - **Signatures (4)**: `sign`, `verify`, `signatures`, `certs`
 - **Automation & Agents (7)**: `commands`, `schema`, `plugin`, `batch`, `mcp`, `synctex` (TeX forward and inverse search), `update` (updates the CLI itself, checked against the release signature)
@@ -218,6 +224,10 @@ Example `mcpServers` JSON config (OpenCode, Claude Desktop, Cursor):
 }
 ```
 
+### OpenCode on desktop
+
+In Settings, Agents, connect OpenCode and open a project or session. Ready means the app has delivered its tools to a live project. Choose Ask OpenCode about this PDF from More, the tab menu or All commands. Review the draft in OpenCode before sending. Without a registered local project or desktop handler, paste the copied prompt in OpenCode. Right-click selected text to prepare a prompt with a quoted passage. This always uses the clipboard.
+
 ### Mode B: Live Desktop Bridge (`--mcp`)
 Enable in Different Desktop under **Settings -> Agents** (off by default), then configure your agent to invoke the desktop executable with `--mcp`. It relays over a local Unix socket / Windows named pipe strictly on loopback so agents can inspect open tabs, read, search, navigate, highlight, edit, undo, and save in the live app.
 
@@ -238,6 +248,7 @@ Pages: %SITE_URL%/security/ and %SITE_URL%/privacy/
 - **Strict Content Security Policy**: Static site and web app enforce `frame-ancestors 'none'` and disallow external trackers/scripts/CDNs.
 - **Untrusted PDF hardening**: External links restricted to `https`, `http`, `mailto`; remote media never fetched silently; form submission restricted to public `https` with full payload preview and confirmation; embedded PDF scripts inspectable statically via `different scripts` without execution.
 - **Optional Google Drive (browser app)**: Zero Google scripts loaded unless opened from Google Drive or via Save as (Drive). Requests only per-file `drive.file` and `drive.install` scopes. PDFs and OAuth tokens travel directly between browser and Google (never DAUST). Access token lives strictly in page memory (~1 hour) and is never written to `localStorage` or disk.
+- **Opt-in signing network features**: Cloud certificate signing through CSC API v2 sends only the signature digest and sign-in or approval details over HTTPS, never the PDF. EU Trusted List verification is off by default with no network traffic when off and caches a compact local index; MCP stays offline and read-only.
 - **Update & enterprise controls**: Desktop updates are signed and SHA-256 verified. Disable update checks via `READER_DISABLE_UPDATES=1` or the enterprise `DisableUpdates` policy (macOS and Windows).
 
 ---
@@ -247,7 +258,7 @@ Pages: %SITE_URL%/security/ and %SITE_URL%/privacy/
 - **Merge** (%SITE_URL%/merge-pdf/): File > Merge PDFs, or Insert from file; `different merge a.pdf b.pdf:1-4 -o out.pdf` with `--outline keep|files|none`, `--no-forms`, `--no-attachments`. Bookmarks, form fields and attachments come along; any encrypted input makes the result AES-256 protected, no less strict than each protected input.
 - **Split** (%SITE_URL%/split-pdf/): Split dialog by page count, at pages or by top-level bookmarks (saved to a folder, or one zip where the browser can't write folders); Extract pages from the Pages panel; `different split --every N | --at 5,12 | --ranges "1-3;7;10-"` with `-o "{stem}-{n}.pdf"` patterns (`{n}`, `{start}`, `{end}`, `{stem}`); `different pages --pages 3-5 -o out.pdf`.
 - **Reduce file size** (%SITE_URL%/compress-pdf/): Lossless, Balanced (images above 150 dpi to JPEG), Smallest (above 72 dpi, lower quality) or Target size (finest copy under a limit, never below 72 dpi); every copy is checked to open; reducing a signed PDF removes its signature, so a copy is saved. CLI: `different compress [--images --max-dpi 150 --quality 75] [--target 2M] [--linearize]`, `different optimize` (lossless).
-- **Sign** (%SITE_URL%/sign-pdf/): handwritten (draw, type, image; `different annotate sign`), and certificate signatures from PKCS#12, PEM/DER (CLI), macOS Keychain, Windows Personal store or PKCS#11 cards and tokens; fill an empty signature field (`--field`) or create one (`--box`); PAdES B-B, B-T (`--tsa`), B-LT and B-LTA with local `--crl`/`--ocsp`; `--certify 1|2|3`; browser app signs with PKCS#12 files; `different verify` and the Signatures panel check offline against the system trust store.
+- **Sign** (%SITE_URL%/sign-pdf/): handwritten (draw, type, image; `different annotate sign`), and certificate signatures from PKCS#12, PEM/DER (CLI), macOS Keychain, Windows Personal store, PKCS#11 cards and tokens, or a CSC API v2 cloud certificate service on desktop and CLI (ETSI TS 119 432, HTTPS, OAuth 2.0 with PKCE, client credentials or an access token, PIN, one-time code or browser approval; only the signature digest and sign-in or approval details leave the device); fill an empty signature field (`--field`) or create one (`--box`); PAdES B-B, B-T (`--tsa`), B-LT and B-LTA with local `--crl`/`--ocsp`; `--certify 1|2|3`; opt-in EU Trusted List (EUTL, ETSI TS 119 612) verification with `--eutl`, `--eutl-refresh` or offline `--eutl-dir` (off by default; classifies QES, QESeal, AdES-QC, AdESeal-QC and AdES alongside X.509 qcStatements); browser app signs with PKCS#12 files and verifies offline against a chosen root; iOS and Android inspect and verify signatures and show eIDAS qualification details; `different verify` and the Signatures panel check offline against the system trust store, and MCP stays strictly offline and read-only.
 - **PDF to Word** (%SITE_URL%/pdf-to-word/): `different export --to docx [--pages] [--ocr auto]` or File > Export > Word: Word heading styles, flowing paragraphs, lists, tables, footnotes, links, figures.
 - **PDF to Excel** (%SITE_URL%/pdf-to-excel/): `different export --to xlsx --tables auto|lattice|stream|none --sheets table|page|document [--ocr auto]` or File > Export > Excel: numbers as numbers, codes and dates as text, tables continuing across pages (including "(continued)" headers) kept as one, distinct sections and side by side tables kept apart; with no tables, one paragraph per row.
 - **Check a redaction** (%SITE_URL%/check-redaction/): search, select and copy under boxes, save images, check properties, bookmarks and attachments; CLI `different hidden`, `different text`, `different find --detail text`, `different annotations --type Square,Redact`, `different images --extract DIR`, `different info`; fix with the Redact tool or `different redact --remove-hidden`, then check again.
