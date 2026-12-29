@@ -12,13 +12,29 @@ const RELEASES = "https://github.com/utachicodes/different/releases";
 const NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 
 const text = (status, body) => new Response(body, { status, headers: { "content-type": "text/plain; charset=utf-8" } });
-const to = (url) => new Response(null, { status: 302, headers: { location: url, "cache-control": "public, max-age=0, s-maxage=60" } });
+// Kept a minute, then served as it was while it's asked for again, and for a day if GitHub doesn't answer.
+const CACHE = "public, max-age=0, s-maxage=60, stale-while-revalidate=86400, stale-if-error=86400";
+const to = (url) => new Response(null, { status: 302, headers: { location: url, "cache-control": CACHE } });
 
+// The last manifests read, for when GitHub doesn't answer.
+const last = new Map();
+
+// (GitHub drops a request now and then: asked three times, a few seconds each.)
 async function manifest(artifact) {
-  const r = await fetch(`${RELEASES}/latest/download/${artifact}-stable.json`, { redirect: "follow" });
-  if (r.status === 404) return null;
-  if (!r.ok) throw new Error(`GitHub answered ${r.status}`);
-  return r.text();
+  for (let left = 2; ; left--) {
+    try {
+      const r = await fetch(`${RELEASES}/latest/download/${artifact}-stable.json`, { redirect: "follow", signal: AbortSignal.timeout(3000) });
+      if (r.status === 404) return null;
+      if (!r.ok) throw new Error(`GitHub answered ${r.status}`);
+      const body = await r.text();
+      last.set(artifact, body);
+      return body;
+    } catch (e) {
+      if (left > 0) continue;
+      if (last.has(artifact)) return last.get(artifact);
+      throw e;
+    }
+  }
 }
 
 // The release holding models/ocr/manifest.tsv's files, each named by the SHA-256 the apps ask for it by.
@@ -47,7 +63,7 @@ export async function GET(request) {
   if (body === null) return text(404, "There is no release yet.\n");
   if (channel === "stable.json" && path.length === 2) {
     const etag = `"${createHash("sha256").update(body).digest("hex").slice(0, 32)}"`;
-    const headers = { etag, "content-type": "application/json", "cache-control": "public, max-age=0, s-maxage=60" };
+    const headers = { etag, "content-type": "application/json", "cache-control": CACHE };
     return request.headers.get("if-none-match")?.includes(etag) ? new Response(null, { status: 304, headers }) : new Response(body, { headers });
   }
   const url = path.length === 3 && JSON.parse(body).release.targets[target]?.url;
